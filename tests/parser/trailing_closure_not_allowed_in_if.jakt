@@ -1,0 +1,13 @@
+/// Expect:
+/// - error: "No function with matching signature found.\n"
+
+fn wrapped(anon action: &fn() -> void) -> bool {
+    println("Before")
+    action()
+    println("After")
+    return true
+}
+
+fn main() {
+    if wrapped() {} {}
+}

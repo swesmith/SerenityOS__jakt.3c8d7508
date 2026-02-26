@@ -1,0 +1,11 @@
+/// Expect:
+/// - output: "true\nfalse\n"
+
+fn is_enabled<comptime B: bool>() -> bool {
+    return B
+}
+
+fn main() {
+    println("{}", is_enabled<comptime true>())
+    println("{}", is_enabled<comptime false>())
+}

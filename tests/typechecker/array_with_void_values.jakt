@@ -1,0 +1,14 @@
+/// Expect:
+/// - error: "Cannot create an array with values of type void\n"
+
+enum Bar {
+    Value
+}
+
+fn main() {
+    let foo = Bar::Value()
+    [match foo {
+        else => {
+        }
+    }]
+}

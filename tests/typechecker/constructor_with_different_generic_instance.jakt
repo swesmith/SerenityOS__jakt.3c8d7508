@@ -1,0 +1,13 @@
+/// Expect:
+/// - error: "Type mismatch: expected ‘B’, but got ‘[unknown]’"
+
+class B {
+}
+
+class A {
+    b: B
+}
+
+fn main() {
+    mut a = A(b: [])
+}

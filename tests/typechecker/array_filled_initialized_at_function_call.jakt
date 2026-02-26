@@ -1,0 +1,11 @@
+/// Expect:
+/// - output: "OK\n"
+
+fn f(a: [f64]) {
+    println("OK")
+}
+
+fn main() {
+    let n : i64 = 1
+    f(a: [1.0f64; n])
+}

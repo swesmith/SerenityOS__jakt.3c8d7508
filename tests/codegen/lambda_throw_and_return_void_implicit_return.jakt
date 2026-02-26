@@ -1,0 +1,11 @@
+/// Expect:
+/// - output: "PASS\n"
+
+fn main() {
+    let lambda = fn[]() throws -> void {
+        //  Implicit return
+    }
+
+    lambda()
+    println("PASS")
+}

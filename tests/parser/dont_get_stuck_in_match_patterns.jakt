@@ -1,0 +1,20 @@
+/// Expect:
+/// - error: "Expected complete block"
+struct Parser {
+    fn parse_call_parameter_name(mut this) throws -> String {
+        match .current() {
+            Name(name) => {
+                match .peek(1) {
+                    Colon => {}
+        match .peek(1) {
+            Colon => {
+                .index += 2
+            }
+        }
+    }
+}
+
+
+fn main(args: [String]) {
+
+}

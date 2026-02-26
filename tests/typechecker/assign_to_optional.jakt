@@ -1,0 +1,7 @@
+/// Expect:
+/// - output: "Foo\n"
+
+fn main() {
+    let foo: String? = "Foo"
+    println("{}", foo!)
+}

@@ -1,0 +1,6 @@
+/// Expect:
+/// - error: "Type mismatch: expected ‘String’, but got ‘bool’\n"
+
+fn baz() -> String {
+    return false
+}

@@ -1,0 +1,16 @@
+/// Expect:
+/// - output: "OK\n"
+
+struct Foo {
+    fn bar(mut this, mut baz: Bar) {
+        println("OK")
+    }
+}
+
+class Bar {}
+
+fn main() {
+    mut foo = Foo()
+    let baz = Bar()
+    foo.bar(baz)
+}

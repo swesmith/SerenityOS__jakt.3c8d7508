@@ -1,0 +1,52 @@
+/// Expect:
+/// - output: "40320\n"
+
+class Memo<T, V> {
+    public value: [T:V]
+}
+
+fn make_memo<R, S>() throws -> Memo<R, S> {
+    let value: [R:S] = [:]
+    return Memo(value)
+}
+
+fn memo_fix_helper<T, U>(anon function_: &fn(anon loop_: &fn(anon x: T) throws -> U, anon x: T) throws -> U, anon x: T, mut memo: Memo<T, U>) throws -> U {
+    if memo.value.contains(x) {
+        return memo.value[x] as! U
+    }
+
+    return memo_fix(function_, x, memo: Some(memo))
+}
+
+fn memo_fix<T, U>(anon function_: &fn(anon loop_: &fn(anon x: T) throws -> U, anon x: T) throws -> U, anon x: T, mut memo: Memo<T, U>? = None) throws -> U {
+    if not memo.has_value() {
+        memo = make_memo<T, U>()
+    }
+
+    let loop_ = fn[&memo, &function_](anon x: T) throws -> U {
+        if memo!.value.contains(x) {
+            return memo!.value[x] as! U
+        }
+
+        return memo_fix_helper(function_, x, memo: memo!)
+    }
+
+    let res = function_(&loop_, x)
+    memo!.value.set(x, res)
+    return res
+}
+
+fn main() {
+    let foo = memo_fix(
+        &fn(anon loop_: &fn(anon x: i32) throws -> i64, anon x: i32) throws -> i64 {
+            if x == 0 {
+                return 1
+            }
+            return (x as! i64) * loop_(x - 1)
+        }
+        8i32
+    )
+
+    println("{}", foo)
+}
+

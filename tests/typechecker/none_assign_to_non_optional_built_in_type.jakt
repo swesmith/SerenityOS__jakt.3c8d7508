@@ -1,0 +1,7 @@
+/// Expect:
+/// - error: "Cannot assign None to a non-optional type"
+
+fn main() {
+    mut x: i32 = 5
+    x = None
+}

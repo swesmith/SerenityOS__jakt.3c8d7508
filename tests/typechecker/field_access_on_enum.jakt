@@ -1,0 +1,12 @@
+/// Expect:
+/// - error: "unknown common member of enum: E.x"
+
+enum E {
+    A
+    B
+}
+
+fn main() {
+    let e = E::A()
+    e.x
+}

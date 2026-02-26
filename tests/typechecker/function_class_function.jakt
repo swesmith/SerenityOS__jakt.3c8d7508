@@ -1,0 +1,14 @@
+/// Expect:
+/// - output: "3\n"
+
+fn test(i : i32) -> i32 {
+    return i
+}
+
+class TestClass {
+    fn init(mut this) {}
+}
+
+fn main() {
+    println("{}", test(i: 3));
+}

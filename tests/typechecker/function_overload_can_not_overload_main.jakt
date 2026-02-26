@@ -1,0 +1,10 @@
+/// Expect:
+/// - error: "Function 'main' declared multiple times."
+
+fn main() {
+    return 0
+}
+
+fn main(args: [String]) {
+    return ""
+}

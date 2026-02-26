@@ -1,0 +1,20 @@
+/// Expect:
+/// - output: "1\n"
+
+enum Foo {
+    A(x: i64)
+    B(x: i64)
+    C(x: i64)
+}
+
+fn match_generic<T>(a: T) -> i64 {
+    return match a {
+        else(x) => x
+    }
+}
+
+fn main() {
+    let a = Foo::A(x: 1)
+
+    println("{}", match_generic(a))
+}

@@ -1,0 +1,43 @@
+import jakt::path { Path }
+
+fn make_directory(path: String) throws {
+    eprintln("NOT IMPLEMENTED: make_directory {}", path)
+    throw Error::from_errno(38)
+}
+
+fn current_directory() throws -> String {
+    eprintln("NOT IMPLEMENTED: current_directory")
+    throw Error::from_errno(38)
+}
+
+fn real_path(path: String) throws -> String {
+    eprintln("NOT IMPLEMENTED: real_path {}", path)
+    throw Error::from_errno(38)
+}
+
+class DirectoryIterator implements(ThrowingIterable<(Path, bool)>) {
+    public fn next(mut this) throws -> (Path, bool)? {
+        eprintln("NOT IMPLEMENTED: DirectoryIterator::next()")
+        throw Error::from_errno(38)
+    }
+
+    public fn from_path(path: Path) throws -> DirectoryIterator? {
+        eprintln("NOT IMPLEMENTED: DirectoryIterator::from_path(path: {})", path)
+        throw Error::from_errno(38)
+    }
+
+    public fn get_path(this) throws -> Path {
+        eprintln("NOT IMPLEMENTED: DirectoryIterator::get_path()")
+        throw Error::from_errno(38)
+    }
+}
+
+trait FSPath {
+    fn absolute(this) throws -> Path
+}
+
+type Path implements(FSPath) {
+    fn absolute(this) throws -> Path {
+        return this
+    }
+}

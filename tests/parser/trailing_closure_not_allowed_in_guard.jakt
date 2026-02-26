@@ -1,0 +1,15 @@
+/// Expect:
+/// - error: "Expected `else` keyword\n"
+
+fn wrapped(anon action: &fn() -> void) -> bool {
+    println("Before")
+    action()
+    println("After")
+    return true
+}
+
+fn main() {
+    guard wrapped() {} else {
+        return
+    }
+}

@@ -1,0 +1,15 @@
+/// Expect:
+/// - error: "Implementation of ‘bar’ for trait ‘Bar’ is valid but is not public"
+
+
+trait Bar {
+    fn bar(this)
+}
+
+class Foo implements(Bar) {
+    fn bar(this) {
+        println("Foo::bar")
+    }
+}
+
+fn main() {}

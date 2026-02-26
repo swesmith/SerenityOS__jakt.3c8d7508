@@ -1,0 +1,2664 @@
+import types {
+    BlockControlFlow, BuiltinType, CheckedBlock, CheckedEnum, CheckedEnumVariant, CheckedField, CheckedFunction
+    CheckedGenericParameter, CheckedParameter, CheckedProgram, CheckedQualifiers, CheckedStruct, CheckedVariable
+    CheckedVisibility, DefinitionLinkage, EnumId, ExternalName, FileId, FunctionGenericParameter
+    FunctionGenericParameterKind, FunctionGenerics, FunctionLinkage, ModuleId, ScopeId, SpecializedType, StructId
+    Type, TypeId, Value, ValueImpl, builtin, unknown_type_id, void_type_id
+}
+import parser {
+    FunctionType, ParsedField, ParsedVarDecl, RecordType, ParsedType
+}
+import compiler { Compiler }
+import jakt::path { Path, get_path_separator }
+import utility { Span, join }
+import cpp_import::common { CppImportErrors, read_all }
+import jakt::platform::utility { null }
+import jakt::platform { Target, platform_fs }
+import platform_fs() { real_path }
+import cpp_import::clang_c {
+    CXChildVisitResult, CXClientData, CXCursor, CXCursorKind, CXFile, CXIndex, CXSourceLocation, CXString
+    CXTranslationUnit, CXTranslationUnit_Flags, CXType, CXTypeKind, CXUnsavedFile, CXToken, CXTokenKind
+}
+import cpp_import::clang_c {
+    clang_CXXMethod_isConst, clang_CXXMethod_isPureVirtual, clang_CXXMethod_isStatic, clang_CXXMethod_isVirtual
+    clang_Cursor_Evaluate, clang_Cursor_getNumTemplateArguments, clang_Cursor_getTemplateArgumentType
+    clang_Cursor_getTranslationUnit, clang_Cursor_isMacroFunctionLike, clang_Cursor_isNull, clang_EvalResult_dispose
+    clang_EvalResult_getAsDouble, clang_EvalResult_getAsInt, clang_EvalResult_getAsLongLong
+    clang_EvalResult_getAsStr, clang_EvalResult_getAsUnsigned, clang_EvalResult_getKind
+    clang_EvalResult_isUnsignedInt, clang_Type_getNamedType, clang_Type_getNumTemplateArguments
+    clang_Type_getSizeOf, clang_Type_getTemplateArgumentAsType, clang_createIndex, clang_disposeIndex
+    clang_disposeString, clang_disposeTokens, clang_disposeTranslationUnit, clang_equalCursors, clang_getArgType
+    clang_getArrayElementType, clang_getArraySize, clang_getCString, clang_getCanonicalCursor
+    clang_getCanonicalType, clang_getCursorDefinition, clang_getCursorExtent, clang_getCursorKind
+    clang_getCursorKindSpelling, clang_getCursorLocation, clang_getCursorPrettyPrinted
+    clang_getCursorPrintingPolicy, clang_getCursorResultType, clang_getCursorSemanticParent, clang_getCursorSpelling
+    clang_getCursorType, clang_getCursorUSR, clang_getEnumDeclIntegerType, clang_getFileName, clang_getNumArgTypes
+    clang_getPointeeType, clang_getResultType, clang_getSpecializedCursorTemplate, clang_getSpellingLocation
+    clang_getTemplateCursorKind, clang_getTokenKind, clang_getTokenSpelling, clang_getTranslationUnitCursor
+    clang_getTypeDeclaration, clang_getTypeKindSpelling, clang_getTypeSpelling, clang_getTypedefDeclUnderlyingType
+    clang_hashCursor, clang_isConstQualifiedType, clang_isCursorDefinition, clang_isDeclaration, clang_isExpression
+    clang_parseTranslationUnit2, clang_saveTranslationUnit, clang_tokenize, clang_visitChildren
+}
+import utility { allocate }
+import extern c "stdlib.h" {
+    extern fn free(anon ptr: raw c_char)
+}
+
+import jakt::prelude::configuration { UserConfiguration }
+
+// FIXME: String has no split(String) :/
+trait StringSplit {
+    fn split(this, anon sep: Self) -> [Self]
+}
+
+type String implements(StringSplit) {
+    private extern fn view(this) -> StringView
+    [[inline(always)]]
+    fn split(this, anon sep: String) -> [String] {
+        let view = .view()
+        mut result: [String] = []
+        let parts = view.split(sep.view())
+        for part in parts {
+            result.push(String::from_string_literal(part))
+        }
+        return result
+    }
+}
+
+type StringView implements(StringSplit) {
+    [[name=split_view]]
+    restricted(String) extern fn split(this, anon sep: StringView) -> [StringView]
+}
+// FIXME end
+
+fn bitcast<D, S>(anon value: S) -> D {
+    mut x = null<D>()
+    let f = fn[&x, &value]() {
+        unsafe { cpp { "x = bit_cast<RemoveReference<decltype(x)>>(value);" } }
+    }
+    f()
+    return x
+}
+
+fn name_from(anon cursor: CXCursor) -> String {
+    let spelling = clang_getCursorSpelling(cursor)
+    return string_from(spelling)
+}
+
+fn string_from(anon string: CXString, dispose: bool = true) -> String {
+    defer {
+        if dispose {
+            clang_disposeString(string)
+        }
+    }
+
+    mut value: StringView = ""
+    unsafe { cpp {
+        "value = { clang_getCString(string), strlen(clang_getCString(string)) };"
+    } }
+    return String::from_string_literal(value)
+}
+
+fn cpp_static_cast<T, U>(value: U) -> T {
+    mut x = null<T>()
+    unsafe { cpp { "x = static_cast<decltype(x)>(value);" } }
+    return x
+}
+
+fn cast_to_type(
+    anon value: i64
+    anon type: CXType
+) throws -> ValueImpl => match clang_getCanonicalType(type).kind {
+    CXType_Bool => ValueImpl::Bool(cpp_static_cast<bool>(value))
+    CXType_Char_U => ValueImpl::U8(cpp_static_cast<u8>(value))
+    CXType_UChar => ValueImpl::U8(cpp_static_cast<u8>(value))
+    CXType_Char16 => ValueImpl::U16(cpp_static_cast<u16>(value))
+    CXType_Char32 => ValueImpl::U32(cpp_static_cast<u32>(value))
+    CXType_UShort => ValueImpl::U16(cpp_static_cast<u16>(value))
+    CXType_UInt => ValueImpl::U32(cpp_static_cast<u32>(value))
+    CXType_ULong => ValueImpl::U32(cpp_static_cast<u32>(value))
+    CXType_ULongLong => ValueImpl::U64(cpp_static_cast<u64>(value))
+    CXType_Char_S => ValueImpl::I8(cpp_static_cast<i8>(value))
+    CXType_SChar => ValueImpl::I8(cpp_static_cast<i8>(value))
+    CXType_Short => ValueImpl::I16(cpp_static_cast<i16>(value))
+    CXType_Int => ValueImpl::I32(cpp_static_cast<i32>(value))
+    CXType_Long => ValueImpl::I32(cpp_static_cast<i32>(value))
+    CXType_LongLong => ValueImpl::I64(cpp_static_cast<i64>(value))
+    else => ValueImpl::Void
+}
+
+fn cast_to_type(
+    anon value: u64
+    anon type: CXType
+) throws -> ValueImpl => match clang_getCanonicalType(type).kind {
+    CXType_Bool => ValueImpl::Bool(cpp_static_cast<bool>(value))
+    CXType_Char_U => ValueImpl::U8(cpp_static_cast<u8>(value))
+    CXType_UChar => ValueImpl::U8(cpp_static_cast<u8>(value))
+    CXType_Char16 => ValueImpl::U16(cpp_static_cast<u16>(value))
+    CXType_Char32 => ValueImpl::U32(cpp_static_cast<u32>(value))
+    CXType_UShort => ValueImpl::U16(cpp_static_cast<u16>(value))
+    CXType_UInt => ValueImpl::U32(cpp_static_cast<u32>(value))
+    CXType_ULong => ValueImpl::U32(cpp_static_cast<u32>(value))
+    CXType_ULongLong => ValueImpl::U64(cpp_static_cast<u64>(value))
+    CXType_Char_S => ValueImpl::I8(cpp_static_cast<i8>(value))
+    CXType_SChar => ValueImpl::I8(cpp_static_cast<i8>(value))
+    CXType_Short => ValueImpl::I16(cpp_static_cast<i16>(value))
+    CXType_Int => ValueImpl::I32(cpp_static_cast<i32>(value))
+    CXType_Long => ValueImpl::I32(cpp_static_cast<i32>(value))
+    CXType_LongLong => ValueImpl::I64(cpp_static_cast<i64>(value))
+    else => ValueImpl::Void
+}
+
+fn cast_to_type(
+    anon value: f64
+    anon type: CXType
+) throws -> ValueImpl => match clang_getCanonicalType(type).kind {
+    CXType_Float => ValueImpl::F32(value as! f32)
+    CXType_Double => ValueImpl::F64(value)
+    else => ValueImpl::Void
+}
+
+fn value_or_error<T>(anon x: T?) throws -> T {
+    if x.has_value() {
+        return x.value()
+    }
+
+    throw Error::from_string_literal("Missing value")
+}
+
+fn empty_span() -> Span => Span(
+    file_id: FileId(id: 0)
+    start: 0
+    end: 0
+)
+
+enum AllowedContents {
+    OnlyTypes
+    OnlyFunctions
+    Everything
+}
+
+unsafe fn read_at_offset<T>(anon xs: raw T, anon i: u32) -> T {
+    return unsafe *bitcast<raw T>(bitcast<u64>(xs) + (i as! u64 * (sizeof T as! u64)))
+}
+
+enum ExternFunctionKind {
+    Normal
+    Constructor
+    Destructor
+}
+
+fn function_names_from(cursor: CXCursor) throws -> (String, ExternalName?) {
+    mut name_builder = StringBuilder::create()
+    let name_a = name_from(cursor).replace(replace: "[]", with: "_brackets").replace(replace: "()", with: "_parens")
+    for code_point in name_a.code_points() {
+        match code_point {
+            'a'..'z' | 'z' | 'A'..'Z' | 'Z' | '0'..'9' | '9' | '_' => name_builder.append(code_point)
+            // C++ Operator names
+            '&' => name_builder.append("_and")
+            '*' => name_builder.append("_star")
+            '+' => name_builder.append("_plus")
+            '-' => name_builder.append("_minus")
+            '/' => name_builder.append("_slash")
+            '%' => name_builder.append("_percent")
+            '=' => name_builder.append("_equals")
+            '<' => name_builder.append("_less")
+            '>' => name_builder.append("_greater")
+            '!' => name_builder.append("_bang")
+            '~' => name_builder.append("_tilde")
+            '^' => name_builder.append("_caret")
+            '|' => name_builder.append("_pipe")
+            else => name_builder.append('_')
+        }
+    }
+    let name = name_builder.to_string()
+    let simple_extern_name = name_from(cursor)
+    let extern_name = match simple_extern_name.starts_with("operator") {
+        true => Some(ExternalName::Operator(name: simple_extern_name.substring(start: 8, length: simple_extern_name.length() - 8)))
+        false => match simple_extern_name == name {
+            true => None
+            false => Some(ExternalName::Plain(simple_extern_name))
+        }
+    }
+
+    if name.starts_with("__jakt") {
+        return (name.substring(start: 6, length: name.length() - 6), extern_name)
+    }
+
+    return (name, extern_name)
+}
+
+enum ScopeSemanticParent {
+    name: String
+
+    Namespace
+    Record
+}
+
+struct TemplateParameters {
+    params: [CheckedGenericParameter]
+    defaults: [TypeId?]
+    packs_by_name: [String]
+}
+
+struct HashableCursor implements(Equal<HashableCursor>, Hashable) {
+    cursor: CXCursor
+    hash_value: u32
+
+    fn equals(this, anon other: HashableCursor) -> bool {
+        return clang_equalCursors(.cursor, other.cursor)
+    }
+
+    fn hash(this) -> u32 {
+        return .hash_value
+    }
+}
+
+// FIXME: Set<T> (and other types implemented in C++) do not have access to [[inline(always)]]'d types
+//        declared in jakt, which means the following interaction is not possible:
+//            extern struct Foo { ... }
+//            type Foo implements(Hashable) {
+//               [[inline(always)]] fn hash(this) -> u32 => 42
+//            }
+//            CppUseHashable<Foo>(...) // This cannot see anything related to the jakt impl of Hashable
+struct Cursor implements(Equal<Cursor>, Hashable) {
+    cursor: CXCursor
+
+    fn hash(this) -> u32 => clang_hashCursor(.cursor)
+    fn equals(this, anon other: Cursor) -> bool => clang_equalCursors(.cursor, other.cursor)
+}
+
+enum SizeOrConstType {
+    Size(u64)
+    ConstType(TypeId)
+}
+
+class CppImportProcessor {
+    index: CXIndex
+    cpp_struct_cache: [String:StructId]
+    cpp_type_cache: [HashableCursor:TypeId]
+    debug_print: bool
+
+    public fn create(debug_print: bool) throws -> CppImportProcessor {
+        return CppImportProcessor(
+            index: clang_createIndex(excludeDeclarationsFromPCH: false, displayDiagnostics: true)
+            cpp_struct_cache: [:]
+            cpp_type_cache: [:]
+            debug_print
+        )
+    }
+
+    destructor {
+        clang_disposeIndex(.index)
+    }
+
+    fn visit(anon cursor: CXCursor, anon visitor: fn(c: CXCursor, parent: CXCursor) throws -> CXChildVisitResult) {
+        clang_visitChildren(
+            parent: cursor
+            visitor: fn(c: CXCursor, parent: CXCursor, data: CXClientData) -> CXChildVisitResult {
+                let fn_ptr = bitcast<raw fn(c: CXCursor, parent: CXCursor) throws -> CXChildVisitResult>(data)
+                let func = &unsafe *fn_ptr
+                let result = try func(c, parent) catch e {
+                    eprintln("Error visiting cursor: {}", e)
+                    return CXChildVisitResult::CXChildVisit_Break
+                }
+                return result
+            }
+            client_data: CXClientData(bitcast<raw void>(&raw visitor))
+        )
+    }
+
+    fn cached_type_of_cursor(
+        mut this
+        anon cursor: CXCursor
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+    ) throws -> TypeId {
+        let key = HashableCursor(cursor, hash_value: clang_hashCursor(cursor))
+        let cached_type = .cpp_type_cache.get(key)
+        if cached_type.has_value() {
+            return cached_type!
+        }
+
+        let type = .type_from(program, scope_id, root_scope_id, module_id, clang_getCursorType(cursor))
+        .cpp_type_cache.set(key, type)
+        return type
+    }
+
+    fn cached_dependent_type_of_cursor(
+        mut this
+        anon cursor: CXCursor
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+    ) throws -> TypeId {
+        let key = HashableCursor(cursor, hash_value: clang_hashCursor(cursor))
+        let cached_type = .cpp_type_cache.get(key)
+        if cached_type.has_value() {
+            return cached_type!
+        }
+
+        let children = .extract_cursors_of_kinds(cursor, kinds: {})
+        let type = match children.is_empty() {
+            true => .cached_type_of_cursor(cursor, program, scope_id, root_scope_id, module_id)
+            false => .dependent_type_from(program, scope_id, root_scope_id, module_id, children)
+        }
+        .cpp_type_cache.set(key, type)
+        return type
+    }
+
+    fn const_value_from(
+        mut this
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        module_id: ModuleId
+        anon cursor: CXCursor
+    ) throws -> Value {
+        if not clang_isExpression(clang_getCursorKind(cursor)) {
+            if .debug_print {
+                eprintln(
+                    "[ICE] Const type input '{}' is not an expression, it's a {}"
+                    name_from(cursor)
+                    string_from(clang_getCursorKindSpelling(clang_getCursorKind(cursor)))
+                )
+            }
+            return Value(
+                impl: ValueImpl::Void,
+                span: empty_span()
+            )
+        }
+
+        let eval_result = clang_Cursor_Evaluate(cursor)
+        defer clang_EvalResult_dispose(eval_result)
+
+        let value_impl = match clang_EvalResult_getKind(eval_result) {
+            CXEval_Int => match clang_EvalResult_isUnsignedInt(eval_result) {
+                true => cast_to_type(clang_EvalResult_getAsUnsigned(eval_result) as! u64, clang_getCursorType(cursor))
+                false => cast_to_type(clang_EvalResult_getAsLongLong(eval_result) as! i64, clang_getCursorType(cursor))
+            }
+            CXEval_UnExposed => cast_to_type(clang_EvalResult_getAsInt(eval_result) as! i64, clang_getCursorType(cursor))
+            CXEval_Float => cast_to_type(clang_EvalResult_getAsDouble(eval_result), clang_getCursorType(cursor))
+            CXEval_StrLiteral
+            | CXEval_ObjCStrLiteral
+            | CXEval_CFStr
+            | CXEval_Other => {
+                if .debug_print { eprintln("Const value input kind {} not supported", clang_EvalResult_getKind(eval_result) as! c_int) }
+                return Value(
+                    impl: ValueImpl::Void,
+                    span: empty_span()
+                )
+            }
+        }
+
+        return Value(impl: value_impl, span: empty_span())
+    }
+
+    fn const_type_from(
+        mut this
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        module_id: ModuleId
+        anon cursor: CXCursor
+    ) throws -> TypeId {
+        let value = .const_value_from(program, scope_id, module_id, cursor)
+        return program.find_or_add_type_id(type: Type::Const(value), module_id, only_in_current_module: true)
+    }
+
+    fn dependent_type_from(
+        mut this
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        anon cursors: [CXCursor]
+    ) throws -> TypeId {
+        if cursors.is_empty() {
+            return unknown_type_id()
+        }
+
+        mut base: TypeId? = None
+        mut current_scope_id = scope_id
+        mut i = 0uz
+        while i < cursors.size() {
+            defer i += 1
+            let cursor = cursors[i]
+
+            let kind = clang_getCursorKind(cursor)
+            current_scope_id = match kind {
+                CXCursor_NamespaceRef | CXCursor_TypeRef => .dependent_add_ns1(
+                    name: string_from(clang_getCursorSpelling(cursor))
+                    &mut base
+                    program
+                    scope_id: current_scope_id
+                    root_scope_id
+                    module_id
+                )
+                CXCursor_TemplateRef => {
+                    let params = cursors[(i + 1)..].to_array()
+                    i += params.size()
+                    yield .dependent_add_ns1(
+                        name: string_from(clang_getCursorSpelling(cursor))
+                        &mut base
+                        program
+                        scope_id: current_scope_id
+                        root_scope_id
+                        module_id
+                        params
+                    )
+                }
+                else => {
+                    let kind_number = kind as! c_int
+                    if kind_number > CXCursorKind::CXCursor_FirstExpr as! c_int and
+                        kind_number < CXCursorKind::CXCursor_LastExpr as! c_int {
+
+                        let expr_val = .const_type_from(program, scope_id, module_id, cursor)
+                        if base.has_value() {
+                            // An array...probably?
+                            base = (try .static_array(
+                                program
+                                scope_id: current_scope_id
+                                root_scope_id
+                                module_id
+                                element_type_id: base!
+                                array_size: SizeOrConstType::ConstType(expr_val)
+                            )) ?? unknown_type_id()
+                        } else {
+                            base = expr_val
+                        }
+                    } else {
+                        if .debug_print { eprintln("Unknown cursor kind in dependent type: {}", string_from(clang_getCursorKindSpelling(clang_getCursorKind(cursor)))) }
+                        return unknown_type_id()
+                    }
+                    yield current_scope_id
+                }
+            }
+        }
+
+        return base ?? unknown_type_id()
+    }
+
+    fn dependent_add_ns1(
+        mut this
+        name: String
+        base: &mut TypeId?
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        anon cs: [CXCursor]? = None
+    ) throws -> ScopeId {
+        // clang "helpfully" joins all plain ns refs into one cursor, so we have to split them up first.
+        mut names = name.split("::")
+
+        let final_name = names.pop()!
+        mut new_scope_id = scope_id
+        for n in names {
+            new_scope_id = .dependent_add_ns(name: n, base, program, scope_id: new_scope_id, root_scope_id, module_id)
+        }
+
+        return .dependent_add_ns(name: final_name, base, program, scope_id: new_scope_id, root_scope_id, module_id, cs)
+    }
+
+    fn dependent_add_ns(
+        mut this
+        name: String
+        base: &mut TypeId?
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        anon cs: [CXCursor]? = None
+    ) throws -> ScopeId {
+        mut args: [TypeId] = []
+        if cs.has_value() {
+            for c in cs! {
+                args.push(.cached_dependent_type_of_cursor(cursor: c, program, scope_id, root_scope_id, module_id))
+            }
+        }
+
+        mut new_scope_id = scope_id
+
+        if base.has_value() {
+            base = program.find_or_add_type_id(
+                Type::Dependent(
+                    namespace_type: base!
+                    name
+                    args
+                )
+                module_id
+                only_in_current_module: true
+            )
+        } else {
+            base = program.find_type_in_scope(
+                scope_id
+                name
+                ignore_mixin_scopes: false
+                root_scope: root_scope_id
+            )
+            if not base.has_value() {
+                let scope = program.find_namespace_in_scope(
+                    scope_id
+                    name
+                    ignore_mixin_scopes: false
+                    root_scope: root_scope_id
+                )
+                if scope.has_value() {
+                    new_scope_id = scope!.0
+                } else {
+                    base = program.find_or_add_type_id(Type::TypeVariable(name, trait_implementations: []), module_id, only_in_current_module: true)
+                }
+            } else if cs.has_value() {
+                base = program.specialize_type_id(
+                    type_id: base!
+                    new_args: args
+                    replace_args: true
+                    module_id
+                )
+            }
+        }
+
+        return new_scope_id
+    }
+
+    fn type_from(
+        mut this
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        anon t: CXType
+    ) throws -> TypeId {
+        let type = match t.kind {
+            CXType_Void => builtin(BuiltinType::Void)
+            CXType_Bool => builtin(BuiltinType::Bool)
+            CXType_Char_S | CXType_Char_U => builtin(BuiltinType::CChar)
+            CXType_UChar | CXType_UShort | CXType_UInt | CXType_ULongLong => match clang_Type_getSizeOf(t) {
+                1 => builtin(BuiltinType::U8)
+                2 => builtin(BuiltinType::U16)
+                4 => builtin(BuiltinType::U32)
+                8 => builtin(BuiltinType::U64)
+                else => builtin(BuiltinType::Unknown)
+            }
+            CXType_Char16 | CXType_Char32 | CXType_ULong | CXType_SChar | CXType_Short | CXType_Int | CXType_Long | CXType_LongLong => match clang_Type_getSizeOf(t) {
+                1 => builtin(BuiltinType::I8)
+                2 => builtin(BuiltinType::I16)
+                4 => builtin(BuiltinType::I32)
+                8 => builtin(BuiltinType::I64)
+                else => builtin(BuiltinType::Unknown)
+            }
+            CXType_Float => builtin(BuiltinType::F32)
+            CXType_Double => builtin(BuiltinType::F64)
+            CXType_Typedef => {
+                let typedef_name = string_from(clang_getTypeSpelling(t))
+                let type_id = program.find_type_in_scope(
+                    scope_id
+                    name: typedef_name
+                    ignore_mixin_scopes: true
+                    root_scope: root_scope_id
+                )
+                if type_id.has_value() {
+                    return type_id!
+                }
+
+                yield .type_from(program, scope_id, root_scope_id, module_id, clang_getCanonicalType(t))
+            }
+            CXType_Pointer => {
+                let pointee_type = clang_getPointeeType(t)
+                yield match pointee_type.kind {
+                    CXType_FunctionProto | CXType_FunctionNoProto => .type_from(program, scope_id, root_scope_id, module_id, pointee_type)
+                    else => program.find_or_add_type_id(
+                        type: Type::RawPtr(
+                            .type_from(program, scope_id, root_scope_id, module_id, clang_getPointeeType(t))
+                        )
+                        module_id
+                        only_in_current_module: true
+                    )
+                }
+            }
+            CXType_Record => {
+                let struct_id = program.find_struct_in_scope(
+                    scope_id
+                    name: name_from(clang_getTypeDeclaration(t))
+                    ignore_mixin_scopes: true
+                    root_scope: root_scope_id
+                )
+                yield match struct_id {
+                    Some(struct_id_) => program.find_or_add_type_id(Type::Struct(struct_id_), module_id, only_in_current_module: true)
+                    None => builtin(BuiltinType::Unknown)
+                }
+            }
+            CXType_Enum => {
+                let enum_id = program.find_enum_in_scope(
+                    scope_id
+                    name: name_from(clang_getTypeDeclaration(t))
+                    ignore_mixin_scopes: true
+                    root_scope: root_scope_id
+                )
+                yield match enum_id {
+                    Some(enum_id_) => program.find_or_add_type_id(Type::Enum(enum_id_), module_id, only_in_current_module: true)
+                    None => builtin(BuiltinType::Unknown)
+                }
+            }
+            CXType_Elaborated => {
+                let definition_cursor = clang_getTypeDeclaration(t)
+                let template_argument_count = clang_Type_getNumTemplateArguments(t)
+
+                let base_type = match template_argument_count {
+                    0 => Some(.cached_type_of_cursor(
+                        cursor: definition_cursor
+                        program
+                        scope_id: scope_id
+                        root_scope_id: root_scope_id
+                        module_id: module_id
+                    ))
+                    else => program.find_type_in_scope(
+                        scope_id
+                        name: name_from(definition_cursor)
+                        ignore_mixin_scopes: true
+                        root_scope: root_scope_id
+                    )
+                }
+
+                yield match base_type {
+                    None => unknown_type_id()
+                    Some(base_type_id) => {
+                        mut type_id = base_type_id
+                        let base_usr = string_from(clang_getCursorUSR(cursor: definition_cursor))
+
+                        // NonnullRefPtr<T> where T is a class -> T
+                        let is_nnrp_class_type = base_usr.starts_with("c:@N@AK@S@NonnullRefPtr>") or base_usr == "c:@N@AK@ST>1#T@NonnullRefPtr"
+                        // Function<T> -> T
+                        let is_ak_function = base_usr.starts_with("c:@N@AK@S@Function>")
+
+                        // Check template params
+                        if template_argument_count > 0 {
+                            let count = template_argument_count as! u32
+                            mut args: [TypeId] = []
+                            for i in 0..count {
+                                let type = clang_Type_getTemplateArgumentAsType(t, i)
+                                args.push(.type_from(program, scope_id, root_scope_id, module_id, type))
+                            }
+
+                            if count == 1 and (is_nnrp_class_type or is_ak_function) {
+                                // Special case: Treat NNRP<T> as T when T is a class type
+                                // Special case: Treat Function<Fn> as Fn.
+                                type_id = args[0]
+                            } else {
+                                type_id = program.find_or_add_type_id(
+                                    type: match program.get_type(base_type!) {
+                                        Struct(id) | GenericInstance(id) => Type::GenericInstance(id, args)
+                                        Enum(id) | GenericEnumInstance(id) => Type::GenericEnumInstance(id, args)
+                                        else => {
+                                            if .debug_print { eprintln("ICE: Elaborated type is not a struct or enum: {}", program.type_name(base_type!, debug_mode: true)) }
+                                            yield Type::Unknown
+                                        }
+                                    }
+                                    module_id
+                                    only_in_current_module: true
+                                )
+                            }
+                        }
+
+                        yield type_id
+                    }
+                }
+            }
+            CXType_Unexposed => {
+                let name = string_from(clang_getTypeSpelling(t))
+                yield match name.is_empty() {
+                    true => builtin(BuiltinType::Unknown)
+                    false => program.find_type_in_scope(
+                        scope_id
+                        name
+                        ignore_mixin_scopes: true
+                        root_scope: root_scope_id
+                    ) ?? builtin(BuiltinType::Unknown)
+                }
+            }
+            CXType_LValueReference => program.find_or_add_type_id(
+                type: Type::Reference(
+                    .type_from(program, scope_id, root_scope_id, module_id, clang_getPointeeType(t))
+                )
+                module_id
+                only_in_current_module: true
+            )
+            CXType_RValueReference => .type_from(program, scope_id, root_scope_id, module_id, clang_getPointeeType(t))
+            CXType_FunctionProto => {
+                let arg_count = clang_getNumArgTypes(t)
+                mut arg_types = [unknown_type_id(); arg_count]
+                for i in 0..arg_count {
+                    arg_types[i] = .type_from(program, scope_id, root_scope_id, module_id, clang_getArgType(t, i))
+                }
+
+                let return_type = clang_getResultType(t)
+                let return_type_id = .type_from(program, scope_id, root_scope_id, module_id, return_type)
+
+                // Function(params: [TypeId], can_throw: bool, return_type_id: TypeId, pseudo_function_id: FunctionId)
+                mut module = program.get_module(module_id)
+                mut function_params: [CheckedParameter] = []
+                for i in 0..arg_count {
+                    let variable = CheckedVariable(
+                        name: format("arg_{}", i) // FIXME: Use the declared name if available.
+                        type_id: arg_types[i]
+                        is_mutable: false
+                        definition_span: empty_span()
+                        type_span: empty_span()
+                        visibility: CheckedVisibility::Public
+                        invisible_to_ide: false
+                        owner_scope: scope_id
+                    )
+                    function_params.push(CheckedParameter(
+                        requires_label: false
+                        variable
+                        default_value_expression: None
+                    ))
+                }
+                let function = CheckedFunction(
+                    name: "pseudo_anon"
+                    name_span: empty_span()
+                    visibility: CheckedVisibility::Public
+                    return_type_id
+                    return_type_span: None
+                    params: function_params
+                    generics: FunctionGenerics(
+                        base_scope_id: scope_id
+                        base_params: function_params
+                    )
+                    block: CheckedBlock(
+                        scope_id
+                        control_flow: BlockControlFlow::MayReturn
+                    )
+                    can_throw: false
+                    type: FunctionType::Normal
+                    linkage: FunctionLinkage::External
+                    function_scope_id: scope_id
+                    struct_id: None
+                    is_instantiated: true
+                    parsed_function: None
+                    is_comptime: false
+                    is_virtual: false
+                    is_override: false
+                    is_unsafe: false
+                    specialization_index: None
+
+                    owner_scope: None
+                    is_fully_checked: true
+                    external_name: None
+                )
+                let pseudo_function_id = module.add_function(checked_function: function)
+                yield program.find_or_add_type_id(
+                    type: Type::Function(
+                        params: arg_types
+                        can_throw: false
+                        return_type_id
+                        pseudo_function_id
+                    )
+                    module_id
+                    only_in_current_module: true
+                )
+            }
+            CXType_ConstantArray => {
+                let element_type = clang_getArrayElementType(t)
+                let element_type_id = .type_from(program, scope_id, root_scope_id, module_id, element_type)
+                let array_size = clang_getArraySize(t)
+                yield try .static_array(
+                    program: program
+                    scope_id: scope_id
+                    root_scope_id: root_scope_id
+                    module_id: module_id
+                    element_type_id
+                    array_size: SizeOrConstType::Size(array_size)
+                ) catch {
+                    yield builtin(BuiltinType::Unknown)
+                }
+            }
+            else => {
+                let v = clang_getTypeSpelling(t)
+                if .debug_print { eprintln("Unknown type kind: {} ({})", string_from(v), t.kind as! c_int) }
+                yield builtin(BuiltinType::Unknown)
+            }
+        }
+
+        let qualifiers = CheckedQualifiers(is_immutable: clang_isConstQualifiedType(t))
+        return program.apply_qualifiers_to_type(qualifiers, type)
+    }
+
+    fn static_array(
+        mut this
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        element_type_id: TypeId
+        array_size: SizeOrConstType
+    ) throws -> TypeId {
+        let static_array_struct_id = value_or_error(program.find_struct_in_scope(
+            scope_id
+            name: "StaticArray"
+            ignore_mixin_scopes: true
+            root_scope: root_scope_id
+        ))
+        let generic_arguments = [
+            element_type_id
+            match array_size {
+                Size(size) => program.find_or_add_type_id(
+                    Type::Const(Value(
+                        impl: ValueImpl::U64(size)
+                        span: empty_span()
+                    ))
+                    module_id
+                    only_in_current_module: true
+                )
+                ConstType(type_id) => type_id
+            }
+        ]
+        return program.find_or_add_type_id(
+            type: Type::GenericInstance(
+                id: static_array_struct_id
+                args: generic_arguments
+            )
+            module_id
+            only_in_current_module: true
+        )
+    }
+
+    fn process_namespace_contents(
+        mut this
+        program: &mut CheckedProgram
+        scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+        allowed_contents: AllowedContents
+        this_type: TypeId?
+        alias_type_name: String? = None
+    ) throws {
+        let extra = (allowed_contents, alias_type_name)
+        visit(
+            cursor,
+            fn[
+                &mut program
+                module_id
+                scope_id
+                root_scope_id
+                this_type
+                allowed_contents
+                alias_type_name
+                this
+            ](c: CXCursor, parent: CXCursor) throws -> CXChildVisitResult {
+                return match clang_getCursorKind(cursor: c) {
+                    CXCursor_StructDecl | CXCursor_ClassDecl => {
+                        match allowed_contents {
+                            OnlyTypes | Everything => .process_struct(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                cursor: c
+                                alias_type_name
+                            )
+                            else => {}
+                        }
+                        yield CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_EnumDecl => {
+                        match allowed_contents {
+                            OnlyTypes | Everything => .process_enum(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                cursor: c
+                                alias_type_name
+                            )
+                            else => {}
+                        }
+                        yield CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_Namespace => {
+                        .process_namespace(
+                            program: &mut program
+                            parent_scope_id: scope_id
+                            root_scope_id
+                            module_id: module_id
+                            cursor: c
+                        )
+                        yield CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_CXXMethod | CXCursor_FunctionDecl => match allowed_contents {
+                        OnlyFunctions | Everything => {
+                            .process_function(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                this_type
+                                kind: ExternFunctionKind::Normal
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_FunctionTemplate => match allowed_contents {
+                        OnlyFunctions | Everything => {
+                            .process_function_template(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                this_type
+                                kind: ExternFunctionKind::Normal
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_Constructor => match allowed_contents {
+                        OnlyFunctions | Everything => {
+                            .process_function(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                this_type
+                                kind: ExternFunctionKind::Constructor
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_Destructor => match allowed_contents {
+                        OnlyFunctions | Everything => {
+                            .process_function(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                this_type
+                                kind: ExternFunctionKind::Destructor
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_FieldDecl => match allowed_contents {
+                        OnlyFunctions | Everything => {
+                            if clang_getCursorType(c).kind is CXType_FunctionProto {
+                                .process_function(
+                                    program: &mut program
+                                    parent_scope_id: scope_id
+                                    root_scope_id
+                                    module_id: module_id
+                                    this_type
+                                    kind: ExternFunctionKind::Normal
+                                    cursor: c
+                                )
+                            }
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_TypeAliasDecl | CXCursor_TypedefDecl | CXCursor_UsingDirective | CXCursor_UsingDeclaration => match allowed_contents {
+                        OnlyTypes | Everything => {
+                            .process_type_alias(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                this_type_id: this_type
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Recurse
+                    }
+                    CXCursor_ClassTemplate => match allowed_contents {
+                        Everything => {
+                            .process_class_template(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_ClassTemplatePartialSpecialization => match allowed_contents {
+                        Everything => {
+                            .process_class_template_partial_specialization(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_MacroDefinition => match allowed_contents {
+                        Everything => {
+                            .process_macro(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                module_id: module_id
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_VarDecl => match allowed_contents {
+                        Everything => {
+                            .process_ns_variable(
+                                program: &mut program
+                                parent_scope_id: scope_id
+                                root_scope_id
+                                module_id: module_id
+                                cursor: c
+                            )
+                            yield CXChildVisitResult::CXChildVisit_Continue
+                        }
+                        else => CXChildVisitResult::CXChildVisit_Continue
+                    }
+                    CXCursor_LinkageSpec => CXChildVisitResult::CXChildVisit_Recurse
+                    else => CXChildVisitResult::CXChildVisit_Continue
+                }
+            }
+        )
+    }
+
+    fn process_class_template_partial_specialization(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+    ) throws {
+        let name = name_from(cursor)
+        let template_parameters = .extract_cursors_of_kinds(
+            cursor
+            kinds: {CXCursorKind::CXCursor_TemplateTypeParameter, CXCursorKind::CXCursor_NonTypeTemplateParameter}
+        )
+        let specialization_template_parameters = .extract_template_parameters(
+            program
+            parent_scope_id
+            root_scope_id
+            module_id
+            cursor
+        )
+
+        // Resolve arguments
+        let template_arguments = .extract_matching_cursors_breaking_at_boundary(
+            cursor
+            &fn(anon kind: CXCursorKind) -> bool => not clang_isDeclaration(kind)
+            skip: template_parameters.size()
+        )
+
+        let struct_id = program.find_struct_in_scope(
+            scope_id: parent_scope_id
+            name
+            ignore_mixin_scopes: true
+            root_scope: root_scope_id
+        )
+        if not struct_id.has_value() {
+            if .debug_print { eprintln("[ICE] Couldn't find struct for partial specialization named {}", name) }
+            return
+        }
+
+        let base_struct = program.get_struct(struct_id!)
+
+        // Make a specialization
+        mut arguments: [TypeId] = []
+        for argument in template_arguments {
+            mut type = match clang_isExpression(clang_getCursorKind(argument)) {
+                true => .const_type_from(
+                    program
+                    scope_id: parent_scope_id
+                    module_id
+                    cursor: argument
+                )
+                false => .cached_type_of_cursor(
+                    cursor: argument
+                    program
+                    scope_id: parent_scope_id
+                    root_scope_id
+                    module_id
+                )
+            }
+            arguments.push(type)
+        }
+
+        mut specialized_name = ""
+        for argument in arguments {
+            specialized_name = specialized_name + ", " + program.type_name(argument)
+        }
+        if specialized_name.length() > 0 {
+            specialized_name = specialized_name.substring(start: 2, length: specialized_name.length() - 2)
+        }
+
+        .process_struct(
+            program
+            parent_scope_id
+            root_scope_id
+            module_id
+            cursor
+            generic_parameters: base_struct.generic_parameters
+            generic_parameter_defaults: base_struct.generic_parameter_defaults
+            named_specialization_disambiguator: specialized_name
+        )
+
+        let base_type_id = program.find_or_add_type_id(Type::Struct(struct_id!), module_id, only_in_current_module: true)
+        let specialized_struct_id = program.find_struct_in_scope(
+            scope_id: parent_scope_id
+            name: format("{}<{}>", name, specialized_name)
+            ignore_mixin_scopes: true
+            root_scope: root_scope_id
+        )
+        if not specialized_struct_id.has_value() {
+            eprintln("[ICE] Couldn't find struct for partial specialization named {}", name)
+            abort()
+        }
+
+        let type_id = program.find_or_add_type_id(
+            Type::Struct(specialized_struct_id!)
+            module_id
+            only_in_current_module: true
+        )
+        let specialization = SpecializedType(
+            base_type_id
+            arguments
+            type_id
+        )
+
+        mut scope = program.get_scope(parent_scope_id)
+        scope.explicitly_specialized_types.set(name, specialization)
+    }
+
+    fn process_ns_variable(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+    ) throws {
+        let name = name_from(cursor)
+        mut scope = program.get_scope(parent_scope_id)
+        mut module = program.get_module(module_id)
+        let type_id = .cached_type_of_cursor(
+            cursor
+            program
+            scope_id: parent_scope_id
+            root_scope_id
+            module_id
+        )
+
+        let var_id = module.add_variable(CheckedVariable(
+            name
+            type_id
+            is_mutable: false
+            definition_span: empty_span()
+            type_span: None
+            visibility: CheckedVisibility::Public
+            invisible_to_ide: false
+        ))
+
+        program.set_owner_scope_if_needed(parent_scope_id, var_id)
+
+        scope.vars.set(name, var_id)
+    }
+
+    fn process_macro(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+    ) throws {
+        // Turn regular macros into variables in the parent scope
+        // Ignore function-like macros
+        let name = name_from(cursor)
+        if clang_Cursor_isMacroFunctionLike(cursor) {
+            return
+        }
+
+        mut scope = program.get_scope(parent_scope_id)
+        mut module = program.get_module(module_id)
+        let var_id = module.add_variable(CheckedVariable(
+            name
+            type_id: unknown_type_id()
+            is_mutable: false
+            definition_span: empty_span()
+            type_span: None
+            visibility: CheckedVisibility::Public
+            invisible_to_ide: false
+            external_name: ExternalName::PreprocessorName(name)
+        ))
+        program.set_owner_scope_if_needed(parent_scope_id, var_id)
+
+        scope.vars.set(name, var_id)
+    }
+
+    fn extract_template_parameters(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+    ) throws -> TemplateParameters {
+        let template_parameters = .extract_cursors_of_kinds(
+            cursor
+            kinds: {CXCursorKind::CXCursor_TemplateTypeParameter, CXCursorKind::CXCursor_NonTypeTemplateParameter}
+        )
+        mut params: [CheckedGenericParameter] = []
+        mut defaults: [TypeId?] = []
+        mut packs_by_name: [String] = []
+        mut seen_default = false
+
+        for parameter in template_parameters {
+            let spelling = string_from(clang_getCursorSpelling(parameter))
+            let name = name_from(parameter)
+            mut is_variadic = false
+            // Clang-C doesn't have any API that would tell us whether this template parameter is a pack
+            // so we have to bend over backwards and figure it out ourselves:
+            // - assume the parameter spans N tokens (at minimum N = 2)
+            // - if the penultimate token in this set is '...', we have a type pack
+            // - otherwise this is a "normal" parameter.
+            {
+                let range = clang_getCursorExtent(cursor: parameter)
+                mut tokens = null<raw CXToken>()
+                mut num_tokens = 0u32
+                let tu = clang_Cursor_getTranslationUnit(cursor: parameter)
+                clang_tokenize(
+                    tu
+                    range
+                    tokens: &raw tokens
+                    num_tokens: &raw num_tokens
+                )
+                defer clang_disposeTokens(tu, tokens, num_tokens)
+
+                if num_tokens >= 1 {
+                    is_variadic = string_from(clang_getTokenSpelling(tu, token: unsafe read_at_offset(tokens, num_tokens - 1))) == "..."
+                }
+                if num_tokens >= 2 {
+                    is_variadic = is_variadic or string_from(clang_getTokenSpelling(tu, token: unsafe read_at_offset(tokens, num_tokens - 2))) == "..."
+                }
+            }
+
+            if is_variadic {
+                packs_by_name.push(name)
+                continue
+            }
+
+            mut constraints_and_default_value = .extract_cursors_of_kinds(
+                cursor: parameter
+                kinds: {}
+            )
+            mut default_value_cursor: CXCursor? = None
+            mut constraint_cursor: CXCursor? = None
+
+            match constraints_and_default_value.size() {
+                0 => {}
+                1 => {
+                    // We need to figure out if this is a constraint or a default value
+                    // Thanks clang-c <3
+                    let cursor = constraints_and_default_value[0]
+                    if clang_getCursorType(cursor).kind is CXType_Invalid {
+                        // This is not a 'type', so it's a constraint.
+                        constraint_cursor = cursor
+                    } else {
+                        default_value_cursor = cursor
+                    }
+                }
+                else => {
+                    // We're good, [0] is the constraint, and [1] is the default value
+                    constraint_cursor = constraints_and_default_value[0]
+                    default_value_cursor = constraints_and_default_value[1]
+                }
+            }
+
+            // If we've seen a default value, all subsequent parameters must have a default value (C++)
+            mut default_type = match seen_default {
+                true => Some(void_type_id())
+                false => None
+            }
+
+            if default_value_cursor.has_value() {
+                default_type = match clang_isExpression(clang_getCursorKind(default_value_cursor!)) {
+                    true => .const_type_from(
+                        program
+                        scope_id: parent_scope_id
+                        module_id
+                        cursor: default_value_cursor!
+                    )
+                    false => .cached_type_of_cursor(
+                        cursor: default_value_cursor!
+                        program
+                        scope_id: parent_scope_id
+                        root_scope_id
+                        module_id
+                    )
+                }
+            }
+
+            // FIXME: Constraints, etc.
+            params.push(
+                CheckedGenericParameter(
+                    type_id: program.find_or_add_type_id(
+                        Type::TypeVariable(
+                            name
+                            trait_implementations: []
+                            is_value: clang_getCursorKind(parameter) is CXCursor_NonTypeTemplateParameter
+                        )
+                        module_id
+                        only_in_current_module: true
+                    )
+                    constraints: []
+                    span: empty_span()
+                )
+            )
+            defaults.push(default_type)
+            seen_default = seen_default or default_type.has_value()
+        }
+
+        if defaults.size() != params.size() {
+            eprintln("[ICE] Template parameters ({}) and defaults ({}) don't match", params, defaults)
+            abort()
+        }
+
+        return TemplateParameters(
+            params
+            defaults
+            packs_by_name
+        )
+    }
+
+    fn process_class_template(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+    ) throws {
+        let name = name_from(cursor)
+        match clang_getTemplateCursorKind(cursor) {
+            CXCursor_StructDecl | CXCursor_ClassDecl => {
+                let template_parameters = .extract_template_parameters(program, parent_scope_id, root_scope_id, module_id, cursor)
+                .process_struct(
+                    program
+                    parent_scope_id
+                    root_scope_id
+                    module_id
+                    cursor
+                    generic_parameters: template_parameters.params
+                    generic_parameter_defaults: template_parameters.defaults
+                )
+            }
+            else => {
+                if .debug_print {
+                    let k = clang_getCursorKind(cursor)
+                    let v = clang_getCursorKindSpelling(k)
+                    eprintln("Unsupported template cursor kind: {}", string_from(v))
+                }
+            }
+        }
+    }
+
+    fn extract_cursors_of_kinds(
+        mut this
+        cursor: CXCursor
+        kinds: {CXCursorKind}
+    ) throws -> [CXCursor] {
+        mut result: [CXCursor] = []
+        visit(
+            cursor
+            fn[&mut result, &kinds](c: CXCursor, parent: CXCursor) throws -> CXChildVisitResult {
+                let kind = clang_getCursorKind(c)
+                if kinds.is_empty() or kinds.contains(kind) {
+                    result.push(c)
+                }
+
+                return CXChildVisitResult::CXChildVisit_Continue
+            }
+        )
+        return result
+    }
+
+    fn extract_matching_cursors_breaking_at_boundary(
+        mut this
+        cursor: CXCursor
+        anon predicate: &fn(anon kind: CXCursorKind) -> bool
+        skip: usize = 0
+    ) throws -> [CXCursor] {
+        mut results: [CXCursor] = []
+        mut skips_left = skip
+
+        visit(
+            cursor
+            fn[&predicate, &mut skips_left, &mut results](c: CXCursor, parent: CXCursor) throws -> CXChildVisitResult {
+                let kind = clang_getCursorKind(c)
+                if predicate(kind) {
+                    results.push(c)
+                } else if skips_left == 0 {
+                    return CXChildVisitResult::CXChildVisit_Break
+                } else if skips_left > 0 {
+                    skips_left -= 1
+                }
+
+                return CXChildVisitResult::CXChildVisit_Continue
+            }
+        )
+
+        return results
+    }
+
+    fn process_type_alias(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        this_type_id: TypeId?
+        cursor: CXCursor
+    ) throws {
+        let name = name_from(cursor)
+        mut type = clang_getTypedefDeclUnderlyingType(cursor)
+
+        .process_namespace_contents(
+            program: program
+            scope_id: parent_scope_id
+            root_scope_id
+            module_id: module_id
+            cursor: cursor
+            allowed_contents: AllowedContents::OnlyTypes
+            this_type: this_type_id
+            alias_type_name: name
+        )
+
+        mut resolved_type: TypeId? = None
+
+        let should_skip = match clang_getCursorKind(cursor) {
+            CXCursor_UsingDeclaration | CXCursor_UsingDirective => {
+                // These just bring in names from other namespaces, the referenced type is the same as the alias.
+                let ns_cursor = .extract_cursors_of_kinds(cursor, kinds: {CXCursorKind::CXCursor_NamespaceRef})
+                mut ns_scope = parent_scope_id
+                for cursor in ns_cursor {
+                    let name = name_from(cursor)
+                    let ns_id = program.find_namespace_in_scope(
+                        scope_id: ns_scope
+                        name
+                        root_scope: root_scope_id
+                    )?.0
+
+                    if ns_id is Some(id) {
+                        ns_scope = id
+                    } else {
+                        break
+                    }
+                }
+
+                resolved_type = program.find_type_in_scope(
+                    scope_id: ns_scope
+                    name
+                    ignore_mixin_scopes: true
+                    root_scope: root_scope_id
+                )
+                yield not resolved_type.has_value()
+            }
+            CXCursor_TypeAliasDecl | CXCursor_TypedefDecl => {
+                resolved_type = .cached_dependent_type_of_cursor(cursor, program, scope_id: parent_scope_id, root_scope_id, module_id)
+                yield false
+            }
+            else => {
+                eprintln("[ICE] Unsupported type alias kind: {}", string_from(clang_getCursorKindSpelling(clang_getCursorKind(cursor))))
+                abort()
+            }
+        }
+
+        if should_skip {
+            return
+        }
+
+        let type_id = resolved_type ?? .type_from(program, scope_id: parent_scope_id, root_scope_id, module_id, type)
+
+        mut scope = program.get_scope(parent_scope_id)
+        scope.types.set(name, type_id)
+    }
+
+    fn process_namespace(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+    ) throws {
+        mut parent_scope = program.get_scope(parent_scope_id)
+
+        let name = name_from(cursor)
+        let existing_scope_id = program.find_namespace_in_immediate_children_of_scope(
+            scope_id: parent_scope_id
+            name
+        )
+        let (scope_id, scope_was_just_made) = match existing_scope_id {
+            Some(existing_scope_id_) => (existing_scope_id_, false)
+            None => (
+                program.create_scope(
+                    parent_scope_id
+                    can_throw: false
+                    debug_name: format("cpp-namespace({})", name)
+                    module_id
+                    for_block: false
+                ),
+                true
+            )
+        }
+
+        if scope_was_just_made {
+            mut scope = program.get_scope(scope_id)
+            scope.namespace_name = name
+            parent_scope.children.push(scope_id)
+        }
+
+        .process_namespace_contents(
+            program: program
+            scope_id
+            root_scope_id
+            module_id
+            cursor
+            allowed_contents: AllowedContents::Everything
+            this_type: None
+        )
+    }
+
+
+    fn process_function_template(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        this_type: TypeId?
+        kind: ExternFunctionKind
+        cursor: CXCursor
+    ) throws {
+        let template_parameters = .extract_template_parameters(program, parent_scope_id, root_scope_id, module_id, cursor)
+        .process_function(
+            program
+            parent_scope_id
+            root_scope_id
+            module_id
+            this_type
+            kind
+            cursor
+            template_parameters
+        )
+    }
+
+    fn function_generic_parameters_from(
+        mut this
+        anon params: [CheckedGenericParameter]?
+    ) throws -> [FunctionGenericParameter] {
+        mut result: [FunctionGenericParameter] = []
+        if params.has_value() {
+            for param in params! {
+                result.push(FunctionGenericParameter(
+                    kind: FunctionGenericParameterKind::Parameter
+                    checked_parameter: param
+                ))
+            }
+        }
+        return result
+    }
+
+    fn process_function(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        this_type: TypeId?
+        kind: ExternFunctionKind
+        cursor: CXCursor
+        template_parameters: TemplateParameters? = None
+    ) throws {
+        let is_method = match clang_getCursorKind(cursor) {
+            CXCursor_CXXMethod => true
+            CXCursor_FunctionTemplate => this_type.has_value()
+            else => false
+        }
+
+        let is_declared_as_static = kind is Constructor or kind is Destructor or (
+            is_method and clang_CXXMethod_isStatic(cursor)
+        ) or not is_method
+
+        if not this_type.has_value() and (kind is Constructor or kind is Destructor) {
+            if .debug_print { eprintln("[ICE] Constructor or destructor ({}) without a this type", name_from(cursor)) }
+            return
+        }
+
+        if not is_declared_as_static and not this_type.has_value() {
+            let parent_cursor = clang_getCursorSemanticParent(cursor)
+            let kind = clang_getCursorKind(parent_cursor)
+            if clang_isDeclaration(kind) {
+                // This is an out-of-line definition of a member function, we've already seen it, so it's safe to skip.
+                return
+            }
+        }
+
+        let struct_id = match this_type {
+            Some(this_type_id) => match program.get_type(this_type_id) {
+                Struct(id) | GenericInstance(id) => Some(id)
+                else => None
+            }
+            None => None
+        }
+
+        let (name, external_name) = match kind {
+            Normal => function_names_from(cursor)
+            Constructor => (program.get_struct(struct_id!).name, None)
+            Destructor => ("destructor", None)
+        }
+
+        let function_scope = program.create_scope(
+            parent_scope_id
+            can_throw: false
+            debug_name: format("cpp-function({})", name)
+            module_id
+            for_block: true
+        )
+
+        if template_parameters is Some(parameters) {
+            mut scope = program.get_scope(function_scope)
+            for param in parameters.params {
+                let name = match program.get_type(param.type_id) {
+                    TypeVariable(name) => name
+                    else => {
+                        eprintln("[ICE] Non-type variable in function template parameters")
+                        abort()
+                    }
+                }
+
+                scope.types.set(name, param.type_id)
+            }
+        }
+
+        mut params: [CheckedParameter] = []
+        mut is_mutating = not clang_CXXMethod_isConst(cursor)
+        let is_static = is_declared_as_static or not this_type.has_value()
+
+        if not is_static {
+            let variable = CheckedVariable(
+                name: "this"
+                type_id: this_type!
+                is_mutable: is_mutating
+                definition_span: empty_span()
+                type_span: empty_span()
+                visibility: CheckedVisibility::Public
+                invisible_to_ide: false
+                owner_scope: parent_scope_id
+            )
+            params.push(CheckedParameter(
+                requires_label: false
+                variable
+                default_value_expression: None
+            ))
+        }
+
+        let parameters = .extract_cursors_of_kinds(
+            cursor
+            kinds: {CXCursorKind::CXCursor_ParmDecl}
+        )
+        for parameter in parameters {
+            if string_from(clang_getTypeSpelling(clang_getCursorType(parameter))).ends_with("...") {
+                // Skip over expanded type packs, we're treating the function as variadic.
+                continue
+            }
+
+            mut arg_name = name_from(parameter)
+            if arg_name.is_empty() {
+                arg_name = format("anon_{}", params.size() + 1)
+            }
+            let arg_type_id = .cached_type_of_cursor(
+                cursor: parameter
+                program
+                scope_id: function_scope
+                root_scope_id
+                module_id
+            )
+            let variable = CheckedVariable(
+                name: arg_name
+                type_id: arg_type_id
+                is_mutable: false // FIXME: Const
+                definition_span: empty_span()
+                type_span: empty_span()
+                visibility: CheckedVisibility::Public
+                invisible_to_ide: false
+                owner_scope: function_scope
+            )
+            params.push(CheckedParameter(
+                requires_label: false
+                variable
+                default_value_expression: None
+            ))
+        }
+
+        let result_type = clang_getCursorResultType(cursor)
+        let (function_throws, return_type) = match kind {
+            Normal => match .is_erroror(result_type) {
+                true => (true, .type_from(
+                    program
+                    scope_id: function_scope
+                    root_scope_id
+                    module_id
+                    clang_Type_getTemplateArgumentAsType(result_type, 0)
+                ))
+                false => (false, .type_from(
+                    program
+                    scope_id: function_scope
+                    root_scope_id
+                    module_id
+                    result_type
+                ))
+            }
+            Constructor => (program.get_type(this_type!).is_boxed(*program), this_type!)
+            Destructor => (false, builtin(BuiltinType::Void))
+        }
+
+        mut has_varargs = false
+        if template_parameters?.packs_by_name is Some(packs) {
+            has_varargs = not packs.is_empty()
+        }
+
+        let function = CheckedFunction(
+            name
+            name_span: empty_span()
+            visibility: CheckedVisibility::Public
+            return_type_id: return_type
+            return_type_span: None
+            params
+            generics: FunctionGenerics(
+                base_scope_id: function_scope
+                base_params: params
+                params: .function_generic_parameters_from(template_parameters?.params)
+            )
+            block: CheckedBlock(
+                scope_id: function_scope
+                control_flow: BlockControlFlow::MayReturn
+            )
+            can_throw: function_throws
+            type: match kind {
+                Normal => FunctionType::Normal
+                Constructor => FunctionType::ImplicitConstructor
+                Destructor => FunctionType::Destructor
+            }
+            linkage: FunctionLinkage::External
+            function_scope_id: function_scope
+            struct_id
+            is_instantiated: true
+            parsed_function: None
+            is_comptime: false
+            is_virtual: false
+            is_override: false
+            is_unsafe: false
+            has_varargs
+            specialization_index: None
+
+            is_fully_checked: true
+            external_name
+        )
+
+        mut module = program.get_module(module_id)
+        let id = module.add_function(checked_function: function)
+
+        program.set_owner_scope_if_needed(parent_scope_id, overload_set: [id], span: empty_span())
+
+        mut scope = program.get_scope(parent_scope_id)
+        if scope.functions.contains(name) {
+            scope.functions[name].push(id)
+        } else {
+            scope.functions.set(name, [id])
+        }
+
+        if kind is Constructor and scope.parent is Some(parent_scope_id) {
+            mut parent_scope = program.get_scope(parent_scope_id)
+            if parent_scope.functions.contains(name) {
+                parent_scope.functions[name].push(id)
+            } else {
+                parent_scope.functions.set(name, [id])
+            }
+        }
+    }
+
+    fn debug_description_of(anon program: &CheckedProgram, anon scope_id: ScopeId) -> String {
+        mut ss: [String] = []
+        mut current_scope_id = scope_id
+        loop {
+            let scope = program.get_scope(current_scope_id)
+            let d = format("{} (named {})", scope.debug_name, scope.namespace_name)
+            ss.insert(before_index: 0, value: d)
+            if scope.parent.has_value() {
+                current_scope_id = scope.parent!
+            } else {
+                break
+            }
+        }
+
+        return join(ss, separator: " -> ")
+    }
+
+    fn process_enum(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+        alias_type_name: String? = None
+    ) throws {
+        mut name = name_from(cursor)
+        if name.is_empty() {
+            name = alias_type_name ?? format("<anonymous@{}>", &raw cursor)
+        }
+
+        mut module = program.get_module(module_id)
+        let existing_enum_id = program.get_scope(parent_scope_id).enums.get(name)
+
+        let (enum_scope, scope_was_just_made) = match existing_enum_id {
+            Some(existing_enum_id_) => (program.get_enum(existing_enum_id_).scope_id, false)
+            None => {
+                let enum_scope = program.create_scope(
+                    parent_scope_id
+                    can_throw: false
+                    debug_name: format("cpp-enum({})", name)
+                    module_id
+                    for_block: true
+                )
+                yield (enum_scope, true)
+            }
+        }
+
+        mut scope = program.get_scope(enum_scope)
+        scope.namespace_name = name
+
+        mut parent_scope = program.get_scope(parent_scope_id)
+        if scope_was_just_made {
+            parent_scope.children.push(enum_scope)
+        }
+
+        let enum_id = existing_enum_id ?? EnumId(
+            module: module_id
+            id: module.enums.size()
+        )
+
+        let enum_type_id = program.find_or_add_type_id(
+            Type::Enum(enum_id)
+            module_id
+            only_in_current_module: true
+        )
+
+        parent_scope.enums.set(name, enum_id)
+        parent_scope.types.set(name, enum_type_id)
+        scope.relevant_type_id = enum_type_id
+
+        let underlying_type_id = .type_from(
+            program
+            scope_id: enum_scope
+            root_scope_id
+            module_id
+            clang_getEnumDeclIntegerType(cursor)
+        )
+
+        if scope_was_just_made {
+            // This is a predecl, so just add an empty struct for now.
+            // We'll fill it in later.
+            let the_enum = CheckedEnum(
+                name
+                name_span: empty_span()
+                scope_id: enum_scope
+                definition_linkage: DefinitionLinkage::External
+                record_type: RecordType::ValueEnum(
+                    underlying_type: ParsedType::Empty
+                    variants: []
+                )
+                underlying_type_id
+                type_id: enum_type_id
+                is_boxed: false
+            )
+            module.enums.push(the_enum)
+        }
+
+        if clang_isCursorDefinition(cursor) == 0 {
+            return
+        }
+
+        let variant_cursors = .extract_cursors_of_kinds(
+            cursor
+            kinds: {CXCursorKind::CXCursor_EnumConstantDecl}
+        )
+        // Untyped(enum_id: EnumId, name: String, span: Span)
+        mut variants: [CheckedEnumVariant] = []
+        for cursor in variant_cursors {
+            let variant_name = name_from(cursor)
+            let variant = CheckedEnumVariant::Untyped(
+                enum_id
+                name: variant_name
+                span: empty_span()
+            )
+            variants.push(variant)
+            let var_id = module.add_variable(CheckedVariable(
+                name: variant_name
+                type_id: enum_type_id
+                is_mutable: false
+                definition_span: empty_span()
+                type_span: None
+                visibility: CheckedVisibility::Public
+                invisible_to_ide: false
+                owner_scope: enum_scope
+            ))
+            program.set_owner_scope_if_needed(parent_scope_id: enum_scope, var_id)
+            scope.vars.set(key: variant_name, value: var_id)
+        }
+
+        let existing_enum = program.get_enum(enum_id)
+        module.enums[enum_id.id] = CheckedEnum(
+            name
+            name_span: empty_span()
+            variants
+            scope_id: enum_scope
+            definition_linkage: DefinitionLinkage::External
+            record_type: RecordType::ValueEnum(
+                underlying_type: ParsedType::Empty
+                variants: []
+            )
+            underlying_type_id
+            type_id: enum_type_id
+            is_boxed: false
+        )
+    }
+
+    fn is_erroror(mut this, anon type: CXType) -> bool {
+        let declaration_cursor = clang_getTypeDeclaration(type)
+        let usr = string_from(clang_getCursorUSR(cursor: declaration_cursor))
+        return usr.starts_with("c:@N@AK@S@ErrorOr>")
+    }
+
+    fn inherits_from_refcounted_base(mut this, anon cursor: CXCursor) throws -> bool {
+        // FIXME: Figure out why ::Core::Object doesn't have any CXXBaseSpecifier children.
+        return .inherits_from_any_of(cursor, {"c:@N@AK@S@RefCountedBase", "c:@N@Core@S@Object"})
+    }
+
+    fn inherits_from_any_of(mut this, anon cursor: CXCursor, anon usrs: {String}, mut bases_seen: {Cursor} = {}) throws -> bool {
+        mut definition = clang_getCursorDefinition(cursor)
+        let maybe_template = clang_getSpecializedCursorTemplate(cursor: definition)
+        if not clang_Cursor_isNull(cursor: maybe_template) {
+            definition = maybe_template
+        }
+
+        mut kind = clang_getCursorKind(definition)
+        if kind is CXCursor_ClassTemplate {
+            let def = .extract_cursors_of_kinds(
+                cursor: definition
+                kinds: {CXCursorKind::CXCursor_StructDecl, CXCursorKind::CXCursor_ClassDecl}
+            ).first()
+
+            if def.has_value() {
+                definition = clang_getCanonicalCursor(clang_getCursorDefinition(cursor: def!))
+                kind = clang_getCursorKind(definition)
+            }
+        }
+
+        let usr = string_from(clang_getCursorUSR(cursor: definition))
+        if usrs.contains(usr) {
+            return true
+        }
+
+        for base in .extract_cursors_of_kinds(
+            cursor: definition
+            kinds: {CXCursorKind::CXCursor_CXXBaseSpecifier}
+        ) {
+            if bases_seen.contains(Cursor(cursor: base)) {
+                continue
+            }
+            bases_seen.add(Cursor(cursor: base))
+
+            if .inherits_from_any_of(base, usrs, bases_seen) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    fn process_struct(
+        mut this
+        program: &mut CheckedProgram
+        parent_scope_id: ScopeId
+        root_scope_id: ScopeId
+        module_id: ModuleId
+        cursor: CXCursor
+        generic_parameters: [CheckedGenericParameter]? = None
+        generic_parameter_defaults: [TypeId?]? = None
+        named_specialization_disambiguator: String? = None
+        alias_type_name: String? = None
+    ) throws {
+        if generic_parameters.has_value() and generic_parameter_defaults.has_value() {
+            if generic_parameters!.size() != generic_parameter_defaults!.size() {
+                eprintln("[ICE] Generic parameters and defaults have different lengths")
+                abort()
+            }
+        }
+
+        let usr = string_from(clang_getCursorUSR(cursor))
+        let cached_struct_id = .cpp_struct_cache.get(usr)
+
+        mut name = name_from(cursor)
+        if name.is_empty() {
+            name = alias_type_name ?? format("<anonymous@{}>", &raw cursor)
+        }
+
+        let specialized_name = match named_specialization_disambiguator {
+            Some(disambiguator) => format("{}<{}>", name, disambiguator),
+            None => name
+        }
+
+        let bases = .extract_cursors_of_kinds(
+            cursor
+            kinds: {CXCursorKind::CXCursor_CXXBaseSpecifier}
+        )
+
+        mut module = program.get_module(module_id)
+        let existing_struct_id = program.find_struct_in_scope(
+            scope_id: parent_scope_id
+            name: specialized_name
+            ignore_mixin_scopes: true
+            root_scope: root_scope_id
+        )
+
+        let struct_id = existing_struct_id ?? cached_struct_id ?? StructId(
+            module: module_id
+            id: module.structures.size()
+        )
+
+        let (struct_scope, struct_type_id, scope_was_just_made) = match existing_struct_id {
+            Some(existing_struct_id_) => {
+                let struct_ = program.get_struct(existing_struct_id_)
+                yield (struct_.scope_id, struct_.type_id, false)
+            }
+            None => match cached_struct_id {
+                Some(cached_struct_id_) => {
+                    let struct_ = program.get_struct(cached_struct_id_)
+                    yield (struct_.scope_id, struct_.type_id, false)
+                }
+                None => {
+                    let scope_id = program.create_scope(
+                        parent_scope_id
+                        can_throw: false
+                        debug_name: format("cpp-struct({})", specialized_name)
+                        module_id
+                        for_block: false
+                    )
+                    let struct_type_id = program.find_or_add_type_id(
+                        match generic_parameters {
+                            None => Type::Struct(struct_id)
+                            Some(generic_parameters_) => {
+                                mut args: [TypeId] = []
+                                for param in generic_parameters_ {
+                                    args.push(param.type_id)
+                                }
+
+                                yield Type::GenericInstance(
+                                    id: struct_id
+                                    args
+                                )
+                            }
+                        }
+                        module_id
+                        only_in_current_module: true
+                    )
+
+                    mut scope = program.get_scope(scope_id)
+                    scope.relevant_type_id = struct_type_id
+
+                    yield (scope_id, struct_type_id, true)
+                }
+            }
+        }
+
+        mut scope = program.get_scope(struct_scope)
+        scope.namespace_name = specialized_name
+
+        if generic_parameters.has_value() {
+            for parameter in generic_parameters! {
+                if program.get_type(parameter.type_id) is TypeVariable(name) {
+                    scope.types.set(name, parameter.type_id)
+                }
+            }
+        }
+
+        mut parent_scope = program.get_scope(parent_scope_id)
+        parent_scope.structs.set(specialized_name, struct_id)
+        parent_scope.types.set(specialized_name, struct_type_id)
+
+        if scope_was_just_made {
+            parent_scope.children.push(struct_scope)
+            // This is a predecl, so just add an empty struct for now.
+            // We'll fill it in later.
+            let empty_parameters: [CheckedGenericParameter] = []
+            let the_struct = CheckedStruct(
+                name
+                name_span: empty_span()
+                generic_parameters: generic_parameters ?? empty_parameters
+                generic_parameter_defaults
+                scope_id: struct_scope
+                definition_linkage: DefinitionLinkage::External
+                record_type: RecordType::Struct(fields: [], super_type: None)
+                type_id: struct_type_id
+                super_struct_id: None
+            )
+            module.structures.push(the_struct)
+            .cpp_struct_cache.set(usr, struct_id)
+        }
+
+        if clang_isCursorDefinition(cursor) == 0 or struct_id.module != module_id {
+            return
+        }
+
+        // If the struct somehow inherits from AK::RefCountedBase, we'll make it boxed.
+        mut is_class = false
+        for base in bases {
+            if .inherits_from_refcounted_base(base) {
+                is_class = true
+                break
+            }
+        }
+
+        mut super_struct_ids: [StructId] = []
+        for base in bases {
+            mut base_scope_id = parent_scope_id
+            visit(
+                base
+                fn[&mut base_scope_id, &mut program](
+                    anon cursor: CXCursor
+                    anon parent: CXCursor
+                ) throws -> CXChildVisitResult {
+                    match clang_getCursorKind(cursor) {
+                        CXCursor_NamespaceRef => {
+                            let name = name_from(cursor)
+                            let scope = program.get_scope(base_scope_id)
+                            let result = program.find_namespace_in_scope(
+                                scope_id: base_scope_id
+                                name
+                            )
+                            if result.has_value() {
+                                base_scope_id = result!.0
+                            } else {
+                                // :shrug:
+                                return CXChildVisitResult::CXChildVisit_Break
+                            }
+                        }
+                        else => {}
+                    }
+                    return CXChildVisitResult::CXChildVisit_Continue
+                }
+            )
+
+            let type = program.get_type(.cached_type_of_cursor(
+                cursor: base
+                &mut program
+                scope_id: base_scope_id
+                root_scope_id
+                module_id
+            ))
+            match type {
+                GenericInstance(id) | Struct(id) => { super_struct_ids.push(id) }
+                else => {
+                    if .debug_print { eprintln("[ICE] Base type of {} is not a struct or generic instance: {}", specialized_name, type) }
+                }
+            }
+        }
+
+        .process_namespace_contents(
+            program
+            scope_id: struct_scope
+            root_scope_id
+            module_id
+            cursor
+            allowed_contents: AllowedContents::OnlyTypes
+            this_type: struct_type_id
+        )
+
+        mut fields: [CheckedField] = []
+        visit(
+            cursor
+            fn[
+                &mut program
+                module_id
+                struct_scope
+                root_scope_id
+                &mut fields
+                this
+            ](c: CXCursor, parent: CXCursor) throws -> CXChildVisitResult {
+                if clang_getCursorKind(cursor: c) is CXCursor_FieldDecl {
+                    // if the field is a function (and not a function pointer), skip it here
+                    if not (clang_getCursorType(c).kind is CXType_FunctionProto) {
+                        let name = name_from(c)
+                        let type_id = .cached_type_of_cursor(
+                            cursor: c
+                            &mut program
+                            scope_id: struct_scope
+                            root_scope_id
+                            module_id
+                        )
+                        let variable = CheckedVariable(
+                            name
+                            type_id
+                            is_mutable: false // FIXME: Const
+                            definition_span: empty_span()
+                            type_span: None
+                            visibility: CheckedVisibility::Public
+                            invisible_to_ide: false
+                        )
+
+                        mut module = program.get_module(module_id)
+                        let variable_id = module.add_variable(variable)
+                        program.set_owner_scope_if_needed(parent_scope_id: struct_scope, var_id: variable_id)
+
+                        let field = CheckedField(
+                            variable_id
+                            default_value_expression: None
+                        )
+                        fields.push(field)
+                    }
+                }
+                return CXChildVisitResult::CXChildVisit_Continue
+            }
+        )
+
+        let existing_struct = module.structures[struct_id.id]
+
+        let the_struct = CheckedStruct(
+            name
+            name_span: empty_span()
+            generic_parameters: existing_struct.generic_parameters
+            generic_parameter_defaults: existing_struct.generic_parameter_defaults
+            fields
+            scope_id: existing_struct.scope_id
+            definition_linkage: DefinitionLinkage::External
+            trait_implementations: existing_struct.trait_implementations
+            record_type: match is_class {
+                true => RecordType::Class(fields: [], super_type: None)
+                false => RecordType::Struct(fields: [], super_type: None)
+            }
+            type_id: struct_type_id
+            // FIXME: Multiple inheritance?
+            super_struct_id: super_struct_ids.first()
+            create_function_name: match is_class {
+                true => Some("try_create") // FIXME: This is sometimes 'create'...?
+                false => None
+            }
+        )
+        module.structures[struct_id.id] = the_struct
+
+        // Now process the functions
+        .process_namespace_contents(
+            program
+            scope_id: struct_scope
+            root_scope_id
+            module_id
+            cursor
+            allowed_contents: AllowedContents::OnlyFunctions
+            this_type: struct_type_id
+        )
+
+        // Don't synthesize a constructor for classes, we can't create an instance that way.
+        if is_class {
+            return
+        }
+
+        // Look for a constructor, generate one with the fields if none exist
+        let ctors = program.find_functions_with_name_in_scope(
+            parent_scope_id
+            function_name: name
+            ignore_mixin_scopes: true
+            root_scope: root_scope_id
+        )
+
+        if not ctors.has_value() or ctors!.is_empty() {
+            mut params: [CheckedParameter] = []
+            for field in fields {
+                let variable = program.get_variable(field.variable_id)
+                params.push(CheckedParameter(
+                    requires_label: false
+                    variable
+                    default_value_expression: None
+                ))
+            }
+            let function_scope = program.create_scope(
+                parent_scope_id
+                can_throw: false
+                debug_name: format("cpp-function({})", name)
+                module_id
+                for_block: true
+            )
+            mut generic_params: [FunctionGenericParameter] = []
+            let empty_parameters: [CheckedGenericParameter] = []
+            for generic in generic_parameters ?? empty_parameters {
+                generic_params.push(FunctionGenericParameter(
+                    kind: FunctionGenericParameterKind::InferenceGuide
+                    checked_parameter: generic
+                ))
+            }
+
+            let function = CheckedFunction(
+                name
+                name_span: empty_span()
+                visibility: CheckedVisibility::Public
+                return_type_id: struct_type_id
+                return_type_span: None
+                params
+                generics: FunctionGenerics(
+                    base_scope_id: function_scope
+                    base_params: params
+                    params: generic_params
+                )
+                block: CheckedBlock(
+                    scope_id: function_scope
+                    control_flow: BlockControlFlow::MayReturn
+                )
+                can_throw: is_class
+                type: FunctionType::ImplicitConstructor
+                linkage: FunctionLinkage::External
+                function_scope_id: function_scope
+                struct_id
+                is_instantiated: true
+                parsed_function: None
+                is_comptime: false
+                is_virtual: false
+                is_override: false
+                is_unsafe: false
+                specialization_index: None
+
+                is_fully_checked: true
+            )
+
+            mut module = program.get_module(module_id)
+            let id = module.add_function(checked_function: function)
+            program.set_owner_scope_if_needed(parent_scope_id, overload_set: [id], span: empty_span())
+
+            mut scope = program.get_scope(struct_scope)
+            if scope.functions.contains(name) {
+                scope.functions[name].push(id)
+            } else {
+                scope.functions.set(name, [id])
+            }
+
+            mut parent_scope = program.get_scope(parent_scope_id)
+            if parent_scope.functions.contains(name) {
+                parent_scope.functions[name].push(id)
+            } else {
+                parent_scope.functions.set(name, [id])
+            }
+        }
+    }
+
+    comptime clang_runtime_include_dir() throws -> String? {
+        return UserConfiguration::value_of("jakt.cpp_import.processor.clang.resource_dir").map(
+            fn(anon x: &StringView) throws -> String => format("{}/include", x)
+        )
+    }
+
+    public fn process_cpp_import(
+        mut this
+        program: &mut CheckedProgram
+        import_path: Path
+        scope_id: ScopeId
+        is_c: bool
+        anon in_defines: [String:String]
+    ) throws -> ScopeId {
+        mut defines: [String:String] = [:]
+        for (k, v) in in_defines {
+            defines.set(k, v)
+        }
+
+        let module_id = scope_id.module_id
+        let import_scope_id = program.create_scope(
+            parent_scope_id: scope_id
+            can_throw: false
+            debug_name: format("cpp-import-module({})", import_path.to_string())
+            module_id
+            for_block: false
+        )
+
+        let clang_runtime_dir : String? = clang_runtime_include_dir()
+
+        let found_path = program.compiler.find_in_search_paths(import_path)
+        if not found_path.has_value() {
+            throw Error::from_string_literal(CppImportErrors::path_not_found())
+        }
+
+        let filename = real_path(path: found_path!.to_string())
+
+        mut scope = program.get_scope(import_scope_id)
+        mut parent_scope = program.get_scope(scope_id)
+        parent_scope.children.push(import_scope_id)
+        scope.import_path_if_extern = filename
+
+        let span = Span(
+            file_id: FileId(id: 0)
+            start: 0
+            end: 0
+        )
+
+        mut tu = CXTranslationUnit()
+
+        mut includes = program.compiler.include_paths[..].to_array()
+        if clang_runtime_dir.has_value() {
+            includes.push(clang_runtime_dir!)
+        }
+
+        mut system_includes: [String] = []
+        mut sysroot: String? = None
+        mut next_arg_is_system_header = false
+        mut next_arg_is_sysroot = false
+        for arg in program.compiler.extra_cpp_flags {
+            if next_arg_is_system_header {
+                system_includes.push(arg)
+                next_arg_is_system_header = false
+                continue
+            }
+            if next_arg_is_sysroot {
+                sysroot = arg
+                next_arg_is_sysroot = false
+                continue
+            }
+
+            if arg.starts_with("-isystem") {
+                if arg == "-isystem" {
+                    next_arg_is_system_header = true
+                    continue
+                }
+                let start = match arg.starts_with("-isystem=") {
+                    true => 9uz
+                    false => 8uz
+                }
+                system_includes.push(arg.substring(start, length: arg.length() - start))
+            } else if arg.starts_with("--sysroot") {
+                if arg == "--sysroot" {
+                    next_arg_is_sysroot = true
+                    continue
+                }
+                let start = match arg.starts_with("--sysroot=") {
+                    true => 10uz
+                    false => 9uz
+                }
+                sysroot = arg.substring(start, length: arg.length() - start)
+            } else if arg.starts_with("-D") {
+                let nameval = arg.substring(start: 2, length: arg.length() - 2).split("=")
+                if nameval.size() == 2 {
+                    defines.set(nameval[0], nameval[1])
+                } else {
+                    defines.set(nameval[0], "")
+                }
+            }
+        }
+
+        mut args_storage = [""; 3 + includes.size() + system_includes.size() + defines.size() + match sysroot { Some => 1uz, None => 0uz }]
+        if is_c {
+            args_storage[0] = "-xc"
+            args_storage[1] = "-std=c11"
+        } else {
+            args_storage[0] = "-xc++-header"
+            args_storage[1] = "-std=c++23"
+        }
+        args_storage[2] = format("--target={}", program.compiler.target_triple ?? Target::active().name())
+
+        mut arg_offset = 3
+        if sysroot is Some(path) {
+            args_storage[arg_offset] = format("--sysroot={}", path)
+            arg_offset += 1
+        }
+
+        for include in system_includes {
+            args_storage[arg_offset] = format("-isystem{}", include)
+            arg_offset += 1
+        }
+
+        for include in includes {
+            args_storage[arg_offset] = format("-I{}", include)
+            arg_offset += 1
+        }
+
+        for (key, value) in defines {
+            args_storage[arg_offset] = format("-D{}={}", key, value)
+            arg_offset += 1
+        }
+
+        mut args = allocate<raw c_char>(count: args_storage.size())
+        let r = bitcast<raw c_char>(args)
+        defer free(r)
+
+        for i in 0..args_storage.size() {
+            unsafe { cpp { "args[i] = const_cast<char*>(args_storage[i].characters());" } }
+        }
+
+        let err = clang_parseTranslationUnit2(
+            index: .index
+            source_filename: filename.c_string()
+            command_line_args: args
+            num_command_line_args: args_storage.size() as! c_int
+            unsaved_files: null<raw CXUnsavedFile>()
+            num_unsaved_files: 0
+            options: (
+                CXTranslationUnit_Flags::CXTranslationUnit_SkipFunctionBodies as! c_int |
+                CXTranslationUnit_Flags::CXTranslationUnit_DetailedPreprocessingRecord as! c_int
+            )
+            out_tu: &raw tu
+        )
+        if not (err is CXError_Success) {
+            eprintln("Error: {}", match err {
+                CXError_Failure => "Failure"
+                CXError_Crashed => "Crashed"
+                CXError_InvalidArguments => "InvalidArguments"
+                CXError_ASTReadError => "ASTReadError"
+                else => "Unknown"
+            })
+            throw Error::from_string_literal(CppImportErrors::path_not_found())
+        }
+
+        let cursor = clang_getTranslationUnitCursor(tu)
+
+        .process_namespace_contents(
+            program
+            scope_id: import_scope_id
+            root_scope_id: import_scope_id
+            module_id
+            cursor
+            allowed_contents: AllowedContents::Everything
+            this_type: None
+        )
+
+        clang_disposeTranslationUnit(tu)
+
+        // dump_scope(import_scope_id, &program)
+
+        return import_scope_id
+    }
+
+    fn dump_cursor(this, anon cursor: CXCursor, indent: i64 = 0) throws {
+        eprintln("{:->{}} {} ({})", "", indent, name_from(cursor), string_from(clang_getCursorKindSpelling(clang_getCursorKind(cursor))))
+        visit(
+            cursor
+            fn[this, indent](c: CXCursor, parent: CXCursor) throws -> CXChildVisitResult {
+                .dump_cursor(cursor: c, indent: indent + 2)
+                return CXChildVisitResult::CXChildVisit_Continue
+            }
+        )
+    }
+}
+
+fn dump_scope(anon scope_id: ScopeId, anon program: &CheckedProgram, indent: i64 = 0) throws {
+    mut scope = program.get_scope(scope_id)
+    eprintln("{: >{}}Scope (ns={}) {}", "", indent, scope.namespace_name, scope.debug_name)
+    let cindent = indent + 2
+    eprintln("{: >{}}Types:", "", cindent)
+    for (name, type_id) in scope.types {
+        let type = program.get_type(type_id)
+        eprintln("{: >{}}{}: {}", "", cindent + 2, name, program.type_name(type_id, debug_mode: true))
+    }
+    eprintln("{: >{}}Specializations:", "", cindent)
+    for (name, type) in scope.explicitly_specialized_types {
+        let type_name = program.type_name(type.type_id, debug_mode: true)
+        mut args = ""
+        for arg in type.arguments {
+            args = args + program.type_name(arg, debug_mode: true) + ", "
+        }
+
+        eprintln("{: >{}}{}<{}> = {}", "", cindent + 2, name, args, type_name)
+    }
+    eprintln("{: >{}}Variables:", "", cindent)
+    for (name, var_id) in scope.vars {
+        let var = program.get_variable(var_id)
+        eprintln("{: >{}}{}: {}", "", cindent + 2, name, program.type_name(var.type_id, debug_mode: true))
+    }
+    eprintln("{: >{}}Functions:", "", cindent)
+    for (name, ids) in scope.functions {
+        eprintln("{: >{}}{}:", "", cindent + 2, name)
+        for id in ids {
+            let function = program.get_function(id)
+            mut args = ""
+            for arg in function.params {
+                args = args + program.type_name(arg.variable.type_id, debug_mode: true) + ", "
+            }
+
+            eprintln("{: >{}}fn({}) -> {}", "", cindent + 4, args, program.type_name(function.return_type_id, debug_mode: true))
+        }
+    }
+    eprintln("{: >{}}Structs:", "", cindent)
+    for (name, id) in scope.structs {
+        let struct_ = program.get_struct(id)
+        eprintln("{: >{}}{}@{}: {}", "", cindent + 2, id.id, id.module, struct_.name)
+    }
+    eprintln("{: >{}}Aliases:", "", cindent)
+    for (name, id) in scope.aliases {
+        let scope = program.get_scope(id)
+        eprintln("{: >{}}{}: {}", "", cindent + 2, name, scope.debug_name)
+    }
+    eprintln("{: >{}}Children:", "", cindent)
+    for id in scope.children {
+        dump_scope(id, program, indent: cindent + 2)
+    }
+}

@@ -1,0 +1,12 @@
+/// Expect: Skip
+enum test {
+    Range(test: i64)
+    Other(test: i64)
+}
+
+fn main() {
+    let a = test::Range(test: 1)
+
+    println("{}", a is Other)
+    println("{}", a is Range)
+}

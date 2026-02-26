@@ -1,0 +1,18 @@
+/// Expect:
+/// - output: "5\n"
+
+fn foo() -> i64 {
+    for i in 1..10 {
+        if i == 5 {
+            return i
+        }
+        // Missing else, BUT...
+    }
+
+    // ...we have a return here, so it's okay.
+    return -1
+}
+
+fn main() {
+    println("{}", foo())
+}

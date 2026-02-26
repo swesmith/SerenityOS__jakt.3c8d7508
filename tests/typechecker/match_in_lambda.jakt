@@ -1,0 +1,26 @@
+/// Expect:
+/// - output: "OK\n"
+
+enum Test {
+    A(message: String)
+    B(message: String)
+}
+
+fn pass(item: Test, check: &fn(anon item: Test) -> String) -> String {
+    return check(item)
+}
+
+fn main() {
+    let test = Test::A(message: "OK")
+
+    let ret = pass(item: test, check: &fn(anon item: Test) -> String {
+        let message_a: String = match item {
+            A(message) => message
+            B(message) => message
+        }
+
+        return message_a
+    })
+
+    println("{}", ret)
+}

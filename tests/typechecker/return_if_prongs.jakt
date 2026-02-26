@@ -1,0 +1,14 @@
+/// Expect:
+/// - output: "123\n"
+
+fn foo() -> i32 {
+    if true {
+        return 123
+    } else {
+        return 456
+    }
+}
+
+fn main() {
+    println("{}", foo())
+}

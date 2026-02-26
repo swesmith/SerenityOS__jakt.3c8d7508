@@ -1,0 +1,9 @@
+/// Expect:
+/// - error: "Expected '{'\n"
+fn foo() throws i64 {
+    return 5
+}
+
+fn main() {
+    let x = foo()
+}

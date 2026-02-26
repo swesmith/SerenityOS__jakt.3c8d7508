@@ -1,0 +1,14 @@
+/// Expect:
+/// - output: ""
+
+fn id<T>(z: T) => z
+
+fn bar() {
+    let y: u8 = id(z: 188u8)
+}
+
+fn foobar(x: u32) -> u32 {
+    return x
+}
+
+fn main(args: [String]) { }

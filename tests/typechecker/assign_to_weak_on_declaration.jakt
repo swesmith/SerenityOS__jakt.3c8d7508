@@ -1,0 +1,13 @@
+/// Expect:
+/// - output: "Foo\n"
+
+class Foo {
+    public fn call(this) throws => "Foo"
+}
+
+fn main() {
+    let foo = Foo()
+    mut weak_foo: weak Foo = foo
+
+    println("{}", weak_foo!.call())
+}

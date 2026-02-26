@@ -1,0 +1,14 @@
+/// Expect:
+/// - error: "Binary arithmetic operation between incompatible types (‘String’ and ‘i64’)"
+
+struct Foo<A> {
+    a: A
+}
+
+fn main() {
+    let x = Foo(a: "test")
+    let y = Foo(a: 1)
+
+    x.a == y.a
+}
+

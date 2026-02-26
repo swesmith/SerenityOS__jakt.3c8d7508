@@ -1,0 +1,10 @@
+/// Expect:
+/// - output: "OK\n"
+
+fn main() {
+    let a = fn() {
+        println("OK")
+    }
+
+    a()
+}

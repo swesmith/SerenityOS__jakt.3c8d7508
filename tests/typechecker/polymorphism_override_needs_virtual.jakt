@@ -1,0 +1,24 @@
+/// Expect:
+/// - error: "Missing virtual for override\n"
+
+class Parent {
+    public fn greet(this) {
+        println("greeting from the parent")
+    }
+}
+
+class Child: Parent {
+    public override fn greet(this) {
+        println("greeting from the child")
+    }
+}
+
+fn use_parent(anon parent: Parent) {
+    parent.greet()
+}
+
+fn main() {
+    let child = Child()
+
+    use_parent(child)
+}

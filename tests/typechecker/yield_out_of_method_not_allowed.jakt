@@ -1,0 +1,12 @@
+/// Expect:
+/// - error: "Functions are not allowed to yield values"
+
+class Foo {
+    public fn test() -> String {
+        yield "Foo"
+    }
+}
+
+fn main() {
+
+}

@@ -1,0 +1,16 @@
+/// Expect:
+/// - output: "2\n"
+
+fn add(i: i64, adder: &fn(anon i: i64) -> i64) -> i64  {
+    return adder(i)
+}
+
+fn main() {
+    let adder = fn(anon i: i64) -> i64 {
+        return i + 1
+    }
+
+    let a = add(i: 1, &adder)
+
+    println("{}", a)
+}

@@ -1,0 +1,4 @@
+/// Expect:
+/// - error: "Incomplete struct body, expected ‘}’\n"
+
+struct Incomplete {

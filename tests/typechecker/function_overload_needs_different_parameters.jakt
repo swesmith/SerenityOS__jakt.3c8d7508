@@ -1,0 +1,10 @@
+/// Expect:
+/// - error: "Redefinition of function ‘foo’."
+
+fn foo(x: String) -> i64 {
+    return 0
+}
+
+fn foo(x: String) -> String {
+    return ""
+}

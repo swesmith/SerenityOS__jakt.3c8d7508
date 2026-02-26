@@ -1,0 +1,14 @@
+/// Expect:
+/// - error: "Can't create a dictionary with keys of type void\n"
+
+enum Bar {
+    Value
+}
+
+fn main() {
+    let foo = Bar::Value()
+    [match foo {
+        else => {
+        }
+    }: 1]
+}

@@ -1,0 +1,10 @@
+/// Expect: Skip
+
+// This is imported from issue_1226.jakt.
+
+struct Foo {
+
+   fn a() { }
+   fn b() { a() }
+
+}

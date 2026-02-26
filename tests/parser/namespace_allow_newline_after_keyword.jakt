@@ -1,0 +1,10 @@
+/// Expect:
+/// - output: "PASS\n"
+namespace Test
+{
+    fn foo() throws => "PASS"
+}
+
+fn main() {
+    println("{}", Test::foo())
+}

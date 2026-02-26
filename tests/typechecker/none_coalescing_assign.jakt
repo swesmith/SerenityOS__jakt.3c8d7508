@@ -1,0 +1,9 @@
+/// Expect:
+/// - output: "mayb\n"
+
+fn main() {
+    mut i: String? = None
+    i ??= "mayb"
+    i ??= "not"
+    println("{}", i ?? "hello")
+}

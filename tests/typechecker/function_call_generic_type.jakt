@@ -1,0 +1,8 @@
+/// Expect:
+/// - error: "Trying to access generic parameter out of bounds"
+
+fn foo() {}
+
+fn main() {
+    foo<String>()
+}

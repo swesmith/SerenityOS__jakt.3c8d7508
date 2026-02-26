@@ -1,0 +1,16 @@
+import extern c "errno.h" {
+    extern fn __error() -> raw c_int
+}
+
+fn errno_value() -> i32 {
+    unsafe {
+        return (*__error()) as! i32
+    }
+}
+
+// FIXME: hacky helper until Jakt supports importing C macros
+fn erange_value() -> i32 {
+    mut erange: i32 = 0
+    unsafe { cpp { "erange = ERANGE;" } }
+    return erange
+}

@@ -1,0 +1,14 @@
+/// Expect:
+/// - error: "Variable 'B' not found"
+
+enum E {
+    A
+
+    fn B() {
+    }
+}
+
+fn main() {
+    let e1 = E::A
+    let e2 = E::B
+}

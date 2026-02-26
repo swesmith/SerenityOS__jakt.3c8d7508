@@ -1,0 +1,14 @@
+/// Expect:
+/// - output: ""
+
+boxed enum Foo<T> {
+    A(T?)
+    B([T])
+    C([T:T])
+    D({T})
+    E(Foo<T>)
+}
+
+fn main() {
+    // Should parse.
+}

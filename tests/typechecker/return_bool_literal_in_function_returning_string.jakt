@@ -1,0 +1,12 @@
+/// Expect:
+/// - error: "Type mismatch: expected ‘void’, but got ‘bool’\n"
+
+fn foo() -> void {
+    return true
+}
+
+fn bar() -> void {
+    guard true else {
+        return true
+    }
+}

@@ -1,0 +1,14 @@
+/// Expect:
+/// - output: "PASS\n"
+
+class A {
+    public fn f(this) -> A {
+        println("PASS")
+        return this
+    }
+}
+
+fn main() {
+    let a = A()
+    let another_a = a.f()
+}

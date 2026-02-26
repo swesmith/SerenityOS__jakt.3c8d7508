@@ -1,0 +1,25 @@
+/// Expect:
+/// - error: "Cannot access field ‘x’ from this scope\n"
+
+struct Foo {
+    restricted(A::b, baz, Bar) x: i32
+}
+
+struct A {
+    fn b(anon foo: Foo) { return foo.x }
+    fn c(anon foo: Foo) { return foo.x }
+}
+
+namespace Bar {
+    fn bar(anon foo: Foo) {
+        return foo.x
+    }
+
+    fn bar2(anon foo: Foo) {
+        return foo.x
+    }
+}
+
+fn baz(anon foo: Foo) {
+    return foo.x
+}

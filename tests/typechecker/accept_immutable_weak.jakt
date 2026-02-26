@@ -1,0 +1,10 @@
+/// Expect:
+/// - output: "PASS\n"
+
+class Foo {
+}
+
+fn main() {
+    let foo: weak Foo = None
+    println("PASS")
+}

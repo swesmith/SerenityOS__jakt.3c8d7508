@@ -1,0 +1,11 @@
+/// Expect:
+/// - output: "abc123\n"
+
+fn main() {
+    mut builder = StringBuilder::create()
+
+    builder.append_c_string("abc".c_string());
+    builder.append_c_string("123".c_string());
+
+    println("{}", builder.to_string())
+}

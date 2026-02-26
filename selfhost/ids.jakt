@@ -1,0 +1,108 @@
+import jakt::prelude::hash { pair_int_hash }
+
+struct ModuleId implements(Hashable, Equal<ModuleId>) {
+    id: usize
+
+    [[inline(make_available)]]
+    fn equals(this, anon rhs: ModuleId) -> bool {
+        return this.id == rhs.id
+    }
+
+    [[inline(make_available)]]
+    fn hash(this) -> u32 {
+        return .id.hash()
+    }
+}
+
+struct VarId {
+    module: ModuleId
+    id: usize
+}
+
+struct FunctionId {
+    module: ModuleId
+    id: usize
+
+    [[inline(make_available)]]
+    fn equals(this, anon rhs: FunctionId) -> bool {
+        return this.module.id == rhs.module.id and this.id == rhs.id
+    }
+}
+
+struct StructId implements(Hashable, Equal<StructId>) {
+    module: ModuleId
+    id: usize
+
+    [[inline(make_available)]]
+    fn equals(this, anon rhs: StructId) -> bool {
+        return this.module.id == rhs.module.id and this.id == rhs.id
+    }
+
+    [[inline(make_available)]]
+    fn hash(this) -> u32 {
+        return pair_int_hash(.id as! u32, .module.id as! u32)
+    }
+}
+
+struct EnumId {
+    module: ModuleId
+    id: usize
+
+    [[inline(make_available)]]
+    fn equals(this, anon rhs: EnumId) -> bool {
+        return this.module.id == rhs.module.id and this.id == rhs.id
+    }
+
+    [[inline(make_available)]]
+    fn hash(this) -> u32 {
+        return pair_int_hash(.id as! u32, .module.id as! u32)
+    }
+}
+
+struct TypeId implements(Hashable, Equal<TypeId>) {
+    module: ModuleId
+    id: usize
+
+    [[inline(make_available)]]
+    fn none() -> TypeId? => None
+
+    [[inline(make_available)]]
+    fn equals(this, anon rhs: TypeId) -> bool {
+        return this.module.id == rhs.module.id and this.id == rhs.id
+    }
+
+    [[inline(make_available)]]
+    fn hash(this) -> u32 {
+        return pair_int_hash(.id as! u32, .module.id as! u32)
+    }
+}
+
+struct TraitId {
+    module: ModuleId
+    id: usize
+
+    [[inline(make_available)]]
+    fn equals(this, anon other: TraitId) -> bool {
+        return this.module.id == other.module.id and this.id == other.id
+    }
+
+    [[inline(make_available)]]
+    fn hash(this) -> u32 {
+        return pair_int_hash(.id as! u32, .module.id as! u32)
+    }
+}
+
+struct ScopeId implements(Hashable, Equal<ScopeId>) {
+    module_id: ModuleId
+    id: usize
+
+    [[inline(make_available)]]
+    fn equals(this, anon other: ScopeId) -> bool {
+        return this.module_id.id == other.module_id.id and this.id == other.id
+    }
+
+    [[inline(make_available)]]
+    fn hash(this) -> u32 {
+        return pair_int_hash(.id as! u32, .module_id.id as! u32)
+    }
+}

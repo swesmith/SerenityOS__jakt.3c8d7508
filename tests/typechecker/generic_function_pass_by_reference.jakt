@@ -1,0 +1,16 @@
+/// Expect:
+/// - output: "3\n"
+
+fn add<T>(i: T, adder: &fn(anon i: T) -> T) -> T  {
+    return adder(i)
+}
+
+fn main() {
+    let adder = fn(anon i: i32) -> i32 {
+        return i + 2
+    }
+
+    let a = add(i: 1i32, &adder)
+
+    println("{}", a)
+}

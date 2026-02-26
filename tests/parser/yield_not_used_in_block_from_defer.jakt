@@ -1,0 +1,6 @@
+/// Expect:
+/// - error: "‘yield’ can only be used inside a block"
+
+fn main() {
+    defer yield 1
+}

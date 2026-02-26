@@ -1,0 +1,14 @@
+/// Expect:
+/// - output: "123\n"
+
+fn max(a: i32, b: i32) -> i32 {
+    if a > b {
+        return a
+    } else {
+        return b
+    }
+}
+
+fn main() {
+    println("{}", max(a: 123i32, b: -123i32))
+}

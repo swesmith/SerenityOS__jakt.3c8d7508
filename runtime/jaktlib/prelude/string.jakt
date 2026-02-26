@@ -1,0 +1,16 @@
+trait FromStringLiteral {
+    fn from_string_literal(anon string: StringView) -> Self
+}
+
+trait ThrowingFromStringLiteral {
+    fn from_string_literal(anon string: StringView) throws -> Self
+}
+
+type StringView implements(FromStringLiteral) {
+    fn from_string_literal(anon string: StringView) -> StringView => string
+}
+
+type String implements(FromStringLiteral) {
+    [[name=from_utf8_without_validation]]
+    extern fn from_string_literal(anon string: StringView) -> String
+}

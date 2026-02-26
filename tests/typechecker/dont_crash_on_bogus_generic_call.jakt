@@ -1,0 +1,18 @@
+/// Expect:
+/// - error: "Unknown type ‘T’"
+
+struct Foo<T> {
+    value: T
+}
+
+fn inner<T>(value: T) -> Foo<T> {
+    return Foo(value)
+}
+
+fn outer(value: T) -> Foo<T> {
+    return inner(value)
+}
+
+fn main() {
+    let foo = outer(value: 3)
+}

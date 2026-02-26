@@ -1,0 +1,10 @@
+/// Expect:
+/// - output: ""
+
+// These generic extern functions shouldn't compile to anything.
+
+extern fn do_thing_with_type<T>(anon input: T) -> T
+
+extern fn do_more_things<T, U>(anon input: U) -> T
+
+fn main() {}

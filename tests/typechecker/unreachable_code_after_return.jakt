@@ -1,0 +1,12 @@
+/// Expect:
+/// - error: "Unreachable code\n"
+
+fn foo() -> bool {
+    return true
+    return false
+}
+
+fn main() {
+    foo()
+}
+

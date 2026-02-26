@@ -1,0 +1,10 @@
+/// Expect:
+/// - output: "10 34 39\n"
+
+fn main() {
+    let x = b'\n'
+    let y = b'\"'
+    let z = b'\''
+
+    println("{} {} {}", x, y, z)
+}

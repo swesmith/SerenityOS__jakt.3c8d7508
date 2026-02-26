@@ -1,0 +1,15 @@
+/// Expect:
+/// - error: "Control reaches end of non-void function\n"
+
+fn foo() -> i64 {
+    for i in 1..10 {
+        if i == 5 {
+            return i
+        }
+        // Missing else, this is an error
+    }
+}
+
+fn main() {
+    println("{}", foo())
+}

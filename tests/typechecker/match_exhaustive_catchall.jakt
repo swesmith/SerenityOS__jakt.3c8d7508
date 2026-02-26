@@ -1,0 +1,15 @@
+/// Expect:
+/// - error: "All variants are covered, but an irrefutable pattern is also present"
+
+enum Foo {
+    X
+    Y
+}
+
+fn main() {
+    match Foo::X() {
+        X => 1
+        Y => 0
+        else => 123
+    }
+}

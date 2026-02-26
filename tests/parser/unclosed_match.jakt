@@ -1,0 +1,5 @@
+/// Expect:
+/// - error: "Expected complete block"
+
+fn main() {
+    match x {

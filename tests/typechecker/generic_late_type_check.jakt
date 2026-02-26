@@ -1,0 +1,32 @@
+/// Expect:
+/// - output: "3 2 1 0\n"
+
+// This should not be typechecked here, but rather when it's fully instantiated and used.
+fn foo<T>(anon x: T, anon y: T) -> T {
+    return x + y
+}
+
+// Make sure type inference kinda works
+fn bar<T>(anon x: T) -> T => x + 1
+
+// Make sure we can access struct members
+struct Test {
+    a: i32
+}
+fn baz<T>(anon x: T) -> i32 {
+    return x.a
+}
+
+// Make sure it works inside structs
+struct Test2<T> {
+    a: T
+
+    fn test(this) -> T {
+        return this.a + 0
+    }
+}
+
+fn main() {
+    println("{} {} {} {}", foo(1, 2), bar(1 as! i8), baz(Test(a: 1)), Test2(a: 0).test())
+}
+

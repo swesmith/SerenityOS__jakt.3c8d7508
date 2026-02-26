@@ -1,0 +1,6 @@
+/// Expect:
+/// - error: "Type mismatch: expected ‘u64’, but got ‘String’\n"
+
+fn foo() -> u64 {
+    return "Foo"
+}

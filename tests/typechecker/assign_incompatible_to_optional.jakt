@@ -1,0 +1,10 @@
+/// Expect:
+/// - error: "Assignment between incompatible types (‘Foo?’ and ‘i64’)\n"
+
+class Foo {
+}
+
+fn main() {
+    mut x: Foo? = None
+    x = 5
+}

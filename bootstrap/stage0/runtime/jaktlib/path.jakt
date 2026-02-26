@@ -1,0 +1,212 @@
+import jakt::platform { platform_module }
+
+import platform_module("jakt::platform::path") {
+    get_path_separator, get_valid_path_separators
+}
+
+struct Path {
+    private path: String
+
+    fn from_string(anon string: String) -> Path {
+        mut path = Path(path: string)
+        path.normalize_separators()
+        return path
+    }
+
+    fn from_parts(anon parts: [String]) -> Path {
+        mut path = Path(path: ".")
+        for part in parts {
+            path = path.join(part)
+        }
+        return path
+    }
+
+    private fn normalize_separators(mut this) {
+        mut separators = get_valid_path_separators()
+        mut separator = get_path_separator()
+        mut normalized_builder = StringBuilder::create()
+        for i in 0...path.length() {
+            let ch = .path.byte_at(i)
+            if separators.contains(ch) {
+                normalized_builder.append(separator)
+            } else {
+                normalized_builder.append(ch)
+            }
+        }
+        .path = normalized_builder.to_string()
+    }
+
+    fn to_string(this) -> String {
+        return .path
+    }
+
+    fn join(this, anon path: String) -> Path {
+        if .path == "." or .path.length() == 0 {
+            return Path(path)
+        }
+
+        if path.is_empty() {
+            return this
+        }
+
+        let separator = get_path_separator()
+        if path.byte_at(0) == separator {
+            return Path::from_string(path)
+        }
+
+        mut join_builder = StringBuilder::create()
+        join_builder.append(.path)
+
+        if .path.byte_at(.path.length() - 1) != separator {
+            join_builder.append(separator)
+        }
+
+        join_builder.append(path)
+
+        return Path::from_string(join_builder.to_string())
+    }
+
+    fn join(this, anon path: Path) -> Path {
+        return .join(path.path)
+    }
+
+    fn is_dot(this) -> bool {
+        return .path == "." or .path == ".."
+    }
+
+    fn extension(this) -> String {
+        for i in ((.path.length() - 1)..0).inclusive() {
+            let c = .path.byte_at(i)
+            if c == get_path_separator() {
+                break
+            }
+
+            if c == b'.' {
+                return .path.substring(start: i + 1, length: (.path.length() - 1 - i))
+            }
+        }
+
+        return ""
+    }
+
+    fn basename(this, strip_extension: bool = false) -> String {
+        let parts = .split_at_last_slash()
+        if strip_extension {
+            mut ext_length = .extension().length()
+            // Drop the dot, assuming there _is_ an extension.
+            if ext_length > 0 {
+                ext_length += 1
+            }
+
+            return parts.1.substring(start: 0, length: parts.1.length() - ext_length)
+        }
+        return parts.1
+    }
+
+    fn replace_extension(this, anon new_extension: String) throws -> Path {
+        let parts = .split_at_last_slash()
+        let basename = .basename(strip_extension: true)
+        let extension = match new_extension {
+            "" => ""
+            else => "." + new_extension
+        }
+
+        return Path::from_parts([
+            parts.0
+            basename + extension
+        ])
+    }
+
+    fn parent(this) -> Path {
+        let parts = .split_at_last_slash()
+        if parts.0 == "" {
+            return Path(path: ".")
+        }
+
+        return Path(path: parts.0)
+    }
+
+    fn exists(this) -> bool => File::exists(.path)
+
+    fn components(this) -> [String] {
+        mut parts: [String] = []
+        mut last_slash: usize? = None
+        for i in 0..(.path.length()) {
+            if .path.byte_at(i) == get_path_separator() {
+                if last_slash.has_value() {
+                    if i == last_slash! + 1 {
+                        // Ignore empty path components.
+                        last_slash = i
+                        continue
+                    }
+
+                    parts.push(.path.substring(start: (last_slash! + 1), length: (i - last_slash! - 1)))
+                } else {
+                    if i == 0 {
+                        parts.push("/")
+                    } else {
+                        parts.push(.path.substring(start: 0, length: i))
+                    }
+                }
+                last_slash = i
+            }
+        }
+        if last_slash.has_value() {
+            if last_slash! + 1 < .path.length() {
+                parts.push(.path.substring(start: (last_slash! + 1), length: (.path.length() - last_slash! - 1)))
+            }
+        } else {
+            parts.push(.path)
+        }
+
+        return parts
+    }
+
+    fn relative_to(this, anon base: &Path) -> Path {
+        let base_parts = base.components()
+        let this_parts = .components()
+
+        mut common = 0uz
+        while common < base_parts.size() and common < this_parts.size() and base_parts[common] == this_parts[common] {
+            common += 1
+        }
+
+        mut relative_parts: [String] = []
+        for _ in 0..(base_parts.size() - common) {
+            relative_parts.push("..")
+        }
+
+        for i in common..this_parts.size() {
+            relative_parts.push(this_parts[i])
+        }
+
+        return Path::from_parts(relative_parts)
+    }
+
+    private fn split_at_last_slash(this) -> (String, String) {
+        let len = .path.length()
+        let last_slash = Path::last_slash(.path)
+
+        if last_slash.has_value() {
+            let dir = .path.substring(start: 0, length: (last_slash!))
+            let base = .path.substring(start: (last_slash! + 1), length: (len - last_slash! - 1))
+            return (dir, base)
+        }
+
+        return ("", .path)
+    }
+
+    private fn last_slash(anon path: String) -> usize? {
+        mut i = path.length() - 1
+        let separator = get_path_separator()
+        while i >= 1 and path.byte_at(i) != separator {
+            i -= 1
+        }
+
+        if i == 0 and path.byte_at(i) != separator {
+            return None
+        }
+
+        return i
+    }
+}

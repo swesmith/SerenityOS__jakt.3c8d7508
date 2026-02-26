@@ -1,0 +1,14 @@
+/// Expect:
+/// - output: "1\n"
+
+struct Foo {
+    value: i32,
+
+    // Same as a block with return in it, so this is fine
+    fn get_value(this) -> i32 => this.value
+}
+
+fn main() {
+    let foo = Foo(value: 1)
+    println("{}", foo.get_value())
+}

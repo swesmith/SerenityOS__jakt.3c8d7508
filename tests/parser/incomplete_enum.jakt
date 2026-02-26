@@ -1,0 +1,6 @@
+/// Expect:
+/// - error: "Expected type name"
+
+enum Foo {
+    Incomplete(name: 
+}

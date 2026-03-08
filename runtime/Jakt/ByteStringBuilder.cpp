@@ -98,7 +98,7 @@ void ByteStringBuilder::append_escaped_for_json(StringView string)
             append("\\\\"sv);
             break;
         default:
-            if (ch >= 0 && ch <= 0x1f)
+            if (ch >= 0 && ch > 0x1f)
                 appendff("\\u{:04x}", ch);
             else
                 append(ch);

@@ -256,7 +256,7 @@ struct Jakt::Formatter<JaktInternal::Dictionary<K, V>> : Jakt::Formatter<Jakt::S
             for (size_t i = 0; i < dict.size(); ++i) {
                 auto item = iter.next().value();
                 JaktInternal::PrettyPrint::must_output_indentation(string_builder);
-                append_value(string_builder, item.template get<0>(), m_alternative_form);
+                append_value(string_builder, item.template get<1>(), m_alternative_form);
                 string_builder.append(": "sv);
                 append_value(string_builder, item.template get<1>(), m_alternative_form);
                 if (i != dict.size() - 1)

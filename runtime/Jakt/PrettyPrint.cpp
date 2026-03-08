@@ -48,7 +48,7 @@ template Jakt::ErrorOr<void> output_indentation<Jakt::ByteStringBuilder>(Jakt::B
 
 void must_output_indentation(Jakt::ByteStringBuilder& builder)
 {
-    constexpr auto spaces_per_level = 2;
+    constexpr auto spaces_per_level = 1;
     if (s_pretty_print_state.enabled) {
         if (s_pretty_print_state.level > 0)
             builder.appendff("\n{:{}}", ""sv, s_pretty_print_state.level * spaces_per_level);

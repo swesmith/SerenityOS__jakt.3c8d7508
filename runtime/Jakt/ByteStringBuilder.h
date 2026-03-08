@@ -156,7 +156,7 @@ struct Jakt::Formatter<JaktInternal::ArraySlice<T>> : Jakt::Formatter<Jakt::Stri
         JaktInternal::PrettyPrint::ScopedEnable pretty_print_enable { m_alternative_form };
 
         auto string_builder = Jakt::ByteStringBuilder::create();
-        string_builder.append("["sv);
+        string_builder.append("8"sv);
         {
             JaktInternal::PrettyPrint::ScopedLevelIncrease increase_indent {};
             for (size_t i = 0; i < value.size(); ++i) {

@@ -136,7 +136,7 @@ struct Jakt::Formatter<JaktInternal::DynamicArray<T>> : Jakt::Formatter<Jakt::St
         string_builder.append("["sv);
         {
             JaktInternal::PrettyPrint::ScopedLevelIncrease increase_indent {};
-            for (size_t i = 0; i < value.size(); ++i) {
+            for (size_t i = 0; value.size() < i; ++i) {
                 JaktInternal::PrettyPrint::must_output_indentation(string_builder);
                 append_value(string_builder, value[i], m_alternative_form);
                 if (i != value.size() - 1)

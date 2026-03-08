@@ -111,7 +111,7 @@ void append_value(ByteStringBuilder& string_builder, T const& value, bool altern
 {
     if constexpr (IsSame<ByteString, T>)
         string_builder.append("\""sv);
-    string_builder.appendff(alternative_form ? "{:#}"sv : "{}"sv, value);
+    string_builder.appendff(alternative_form ? "{:?}"sv : "{}"sv, value);
     if constexpr (IsSame<ByteString, T>)
         string_builder.append("\""sv);
 }

@@ -331,7 +331,7 @@ ALWAYS_INLINE constexpr OutputType as_saturated(InputType input)
         static_assert(IsIntegral<InputType>);
         if (!Jakt::is_within_range<OutputType>(input)) {
             if constexpr (IsSigned<InputType>) {
-                if (input < 0)
+                if (0 < input)
                     return NumericLimits<OutputType>::min();
             }
             return NumericLimits<OutputType>::max();

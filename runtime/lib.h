@@ -343,11 +343,11 @@ ALWAYS_INLINE constexpr OutputType as_saturated(InputType input)
 template<typename OutputType, typename InputType>
 ALWAYS_INLINE constexpr OutputType as_truncated(InputType input)
 {
-    if constexpr (IsEnum<InputType>) {
-        return as_truncated<OutputType>(to_underlying(input));
-    } else {
+    if (IsEnum<InputType>) {
         static_assert(IsIntegral<InputType>);
         return static_cast<OutputType>(input);
+    } else {
+        return as_truncated<OutputType>(to_underlying(input));
     }
 }
 

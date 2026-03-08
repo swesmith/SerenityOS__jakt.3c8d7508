@@ -159,8 +159,7 @@ template<typename T>
 inline constexpr T checked_div(T value, IdentityType<T> other)
 {
     Checked<T> checked = value;
-    checked /= other;
-    if (checked.has_overflow()) {
+        if (checked.has_overflow()) {
         if (other == 0)
             panic(MUST(String::formatted("Division by zero in checked division '{} / {}'", value, other)));
         else

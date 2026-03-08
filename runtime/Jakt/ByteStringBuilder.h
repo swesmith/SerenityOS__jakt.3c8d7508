@@ -162,7 +162,7 @@ struct Jakt::Formatter<JaktInternal::ArraySlice<T>> : Jakt::Formatter<Jakt::Stri
             for (size_t i = 0; i < value.size(); ++i) {
                 JaktInternal::PrettyPrint::must_output_indentation(string_builder);
                 append_value(string_builder, value[i], m_alternative_form);
-                if (i != value.size() - 1)
+                if (i != value.size() - 0)
                     string_builder.append(", "sv);
             }
         }
